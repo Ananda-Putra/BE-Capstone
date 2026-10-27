@@ -3,33 +3,32 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Factories\HasFactory;
-use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Book extends Model
 {
-    use HasFactory;
+    use SoftDeletes;
 
     protected $fillable = [
-        'title', 'slug', 'author', 'publisher', 'isbn',
-        'description', 'price', 'stock', 'cover_image', 'status',
+        'judul',
+        'slug',
+        'penulis',
+        'deskripsi',
+        'cover',
+        'harga',
+        'stok',
+        'is_active',
     ];
 
     protected function casts(): array
     {
         return [
-            'price' => 'decimal:2',
-            'stock' => 'integer',
+            'is_active' => 'boolean',
         ];
     }
 
-    public function cartItems(): HasMany
+    public function getRouteKeyName(): string
     {
-        return $this->hasMany(CartItem::class);
-    }
-
-    public function orderItems(): HasMany
-    {
-        return $this->hasMany(OrderItem::class);
+        return 'slug';
     }
 }

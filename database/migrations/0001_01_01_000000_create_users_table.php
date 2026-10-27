@@ -1,4 +1,3 @@
-
 <?php
 
 use Illuminate\Database\Migrations\Migration;
@@ -11,22 +10,13 @@ return new class extends Migration
     {
         Schema::create('users', function (Blueprint $table) {
             $table->id();
-
-            // Informasi pengguna
             $table->string('name');
             $table->string('email')->unique();
-            $table->string('phone', 30)->nullable();
-            $table->string('password');
-
-            // Role pengguna
-            $table->string('role')->default('customer')->index();
-
-            // Verifikasi email untuk OTP registrasi
             $table->timestamp('email_verified_at')->nullable();
-
-            // Token autentikasi
+            $table->string('password');
+            $table->enum('role', ['admin', 'user'])->default('user');
+            $table->string('phone')->nullable();
             $table->rememberToken();
-
             $table->timestamps();
         });
 

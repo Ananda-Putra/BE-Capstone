@@ -2,45 +2,55 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Event extends Model
 {
-    use HasFactory;
-
     protected $fillable = [
-        'name', 'slug', 'description',
-        'start_date', 'end_date',
-        'registration_start', 'registration_end',
-        'registration_fee', 'quota', 'status',
+        'judul',
+        'slug',
+        'deskripsi',
+        'poster',
+        'harga',
+        'pendaftaran_mulai',
+        'pendaftaran_selesai',
+        'tanggal_event',
+        'lokasi',
+        'status',
     ];
 
     protected function casts(): array
     {
         return [
-            'start_date' => 'datetime',
-            'end_date' => 'datetime',
-            'registration_start' => 'datetime',
-            'registration_end' => 'datetime',
-            'registration_fee' => 'decimal:2',
-            'quota' => 'integer',
+            'pendaftaran_mulai'   => 'datetime',
+            'pendaftaran_selesai' => 'datetime',
+            'tanggal_event'       => 'datetime',
         ];
+    }
+
+    public function getRouteKeyName(): string
+    {
+        return 'slug';
     }
 
     public function registrations(): HasMany
     {
-        return $this->hasMany(Registration::class);
+        return $this->hasMany(EventRegistration::class);
     }
 
-    public function certificateTemplates(): HasMany
+    public function certificateTemplate(): HasOne
     {
-        return $this->hasMany(CertificateTemplate::class);
+        return $this->hasOne(CertificateTemplate::class);
     }
 
-    public function spreadsheetIntegrations(): HasMany
+    /** Event yang bisa didaftar sekarang (status buka + dalam rentang waktu). */
+    public function scopeBukaPendaftaran(Builder $query): Builder
     {
-        return $this->hasMany(EventSpreadsheetIntegration::class);
+        return $query->where('status', 'buka')
+            ->where('pendaftaran_mulai', '<=', now())
+            ->where('pendaftaran_selesai', '>=', now());
     }
 }

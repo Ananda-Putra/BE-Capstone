@@ -3,27 +3,23 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class CartItem extends Model
 {
-    use HasFactory;
+    protected $fillable = [
+        'user_id',
+        'book_id',
+        'qty',
+    ];
 
-    protected $fillable = ['cart_id', 'book_id', 'quantity'];
-
-    protected function casts(): array
+    public function user(): BelongsTo
     {
-        return ['quantity' => 'integer'];
-    }
-
-    public function cart(): BelongsTo
-    {
-        return $this->belongsTo(Cart::class);
+        return $this->belongsTo(User::class);
     }
 
     public function book(): BelongsTo
     {
-        return $this->belongsTo(Book::class);
+        return $this->belongsTo(Book::class)->withTrashed();
     }
 }
