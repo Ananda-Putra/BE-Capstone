@@ -37,8 +37,8 @@ class AuthController extends Controller
     public function login (Request $request)
     {
         $data = $request->validate([
-            'email' => 'required' , 'email',
-            'password' => 'required', 'string'
+            'email'    => ['required', 'email'],
+            'password' => ['required', 'string'],
         ]);
 
         $user = User::where('email', $data['email'])->first();
