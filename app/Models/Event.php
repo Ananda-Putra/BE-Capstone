@@ -31,11 +31,6 @@ class Event extends Model
         ];
     }
 
-    public function getRouteKeyName(): string
-    {
-        return 'slug';
-    }
-
     public function registrations(): HasMany
     {
         return $this->hasMany(EventRegistration::class);
