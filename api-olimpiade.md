@@ -1,171 +1,148 @@
-# API Olimpiade Yayasan
+# API Olimpiade & Penjualan Buku
 
-Base URL: `/api/v1` · Format JSON, field `snake_case` · Auth: `Authorization: Bearer <token>` · Role: `user`, `admin` (admin event & admin yayasan sama-sama `admin`) · Waktu: ISO 8601 UTC
+| | |
+|---|---|
+| **Base URL** | `http://localhost:8000/api` (ganti sesuai domain deploy) |
+| **Format** | JSON (`Accept: application/json`). Upload file pakai `multipart/form-data` |
+| **Auth** | Laravel Sanctum, header `Authorization: Bearer <token>` (token didapat dari `/register` atau `/login`) |
+| **Role** | `guest` (tanpa login), `user`, `admin` (prefix `/admin`, middleware `auth:sanctum` + `role:admin`) |
+| **Pagination** | Standar Laravel: `data`, `current_page`, `last_page`, `per_page`, `total`, dst |
+| **Error validasi** | `422` standar Laravel: `{ "message": "...", "errors": { "field": ["..."] } }` |
 
-**Response**
-- Sukses: `{ "success": true, "message": "OK", "data": ... }` (list ditambah `meta`: `page`, `limit`, `total`, `total_pages`)
-- Gagal: `{ "success": false, "message": "...", "errors": [...] }`
-- Kode: `200/201` ok · `400` salah request · `401` belum login · `403` bukan haknya · `404` tidak ada · `409` konflik (kuota penuh, stok kurang, sudah dibayar, dll.) · `422` validasi / aturan bisnis
+Kode status umum: `401` belum login, `403` bukan pemilik data / bukan admin, `404` tidak ditemukan, `409` konflik, `422` validasi atau aturan bisnis gagal.
 
-Akses: umum = guest boleh · login = user atau admin · user = khusus user · admin = khusus admin · webhook = dipanggil Midtrans
+---
 
-## Auth & Profil
-| | Path | Akses | Isi |
+## 1. Auth & Akun
+
+| Method | Path | Akses | Isi |
 |---|---|---|---|
-| POST | `/auth/register` | umum | `name`, `email`, `password`, `phone` → role default `user` |
-| POST | `/auth/login` | umum | `email`, `password` → `token`, `user`, `redirect` (admin ke dashboard) |
-| POST | `/auth/logout` | login | keluar |
-| GET | `/auth/me` | login | data user + `roles` |
-| POST | `/auth/verify-email` | umum | `token` → isi `email_verified_at` |
-| POST | `/auth/forgot-password` | umum | `email` |
-| POST | `/auth/reset-password` | umum | `token`, `password` |
-| GET | `/profile` | login | data profil |
-| PUT | `/profile` | login | `name`, `phone` |
-| PATCH | `/profile/password` | login | `current_password`, `new_password` |
+| POST | `/register` | Guest | Body: `name`, `email` (unik), `password` (min 8), `password_confirmation`, `phone` (opsional, max 20). Respons `201`: `{ user, token }`. Role otomatis `user` |
+| POST | `/login` | Guest | Body: `email`, `password`. Respons: `{ user, token }`. Gagal: `422` `{ message: "Invalid credentials" }` |
+| POST | `/logout` | User | Menghapus token yang sedang dipakai |
+| GET | `/me` | User | `{ user: { id, name, email, phone, role } }` |
+| PUT | `/me` | User | Body (semua opsional): `name`, `email` (unik, kecuali milik sendiri), `phone` |
 
-## Alamat
-| | Path | Akses | Isi |
+## 2. Alamat
+
+| Method | Path | Akses | Isi |
 |---|---|---|---|
-| GET | `/addresses` | login | daftar alamat milik sendiri |
-| POST | `/addresses` | login | `recipient_name`, `phone`, `province`, `city`, `district`, `postal_code`, `address_detail`, `courier_destination_code`, opsional `is_default` |
-| PUT | `/addresses/:id` | login | ubah alamat |
-| PATCH | `/addresses/:id/default` | login | jadikan default (hanya 1 default per user) |
-| DELETE | `/addresses/:id` | login | hapus |
+| GET | `/addresses` | User | Daftar alamat milik sendiri, alamat default di urutan pertama |
+| POST | `/addresses` | User | Body: `label`, `penerima`, `no_hp`, `provinsi`, `kota`, `kecamatan`, `kode_pos`, `alamat_lengkap` (semua wajib), `is_default` (opsional, boolean). Alamat pertama otomatis jadi default. Respons `201` |
+| PUT/PATCH | `/addresses/{id}` | User | Body sama seperti POST. `403` jika bukan milik sendiri |
+| DELETE | `/addresses/{id}` | User | Jika yang dihapus default, alamat terbaru berikutnya jadi default |
+| PATCH | `/addresses/{id}/default` | User | Jadikan alamat ini default |
 
-## Event
-| | Path | Akses | Isi |
+## 3. Event (publik)
+
+| Method | Path | Akses | Isi |
 |---|---|---|---|
-| GET | `/events` | umum | query `q`, `education_level`, `status`, `page`, `limit` (guest hanya lihat `published`/`closed`/`completed`) |
-| GET | `/events/:slug` | umum | detail + `remaining_quota`, `is_registration_open` |
-| GET | `/events/:slug/winners` | umum | daftar juara (tampil setelah `announcement_date`) |
-| POST | `/events` | admin | `name`, `description`, `education_level`, `start_date`, `end_date`, `registration_start`, `registration_end`, `quota`, `registration_fee`, opsional `slug`, `status` |
-| PUT | `/events/:id` | admin | ubah data event |
-| PATCH | `/events/:id/status` | admin | `status` |
-| DELETE | `/events/:id` | admin | hapus (hanya `draft` & belum ada pendaftar) |
+| GET | `/events` | Guest | Event selain `draft`, urut `tanggal_event` terbaru, 10 per halaman |
+| GET | `/events/{slug}` | Guest | Detail event, `404` jika `draft` |
 
-Status event: `draft` → `published` → `closed` → `completed`. Bisa `cancelled` dari status mana pun sebelum `completed`.
+Tambahan field di respons: `poster_url`, `bisa_daftar` (true jika status `buka` dan sekarang berada di antara `pendaftaran_mulai` dan `pendaftaran_selesai`).
 
-## Pendaftaran Event
-| | Path | Akses | Isi |
+## 4. Pendaftaran Event & Pembayaran
+
+| Method | Path | Akses | Isi |
 |---|---|---|---|
-| POST | `/events/:id/registrations` | user | `participant_name`, `participant_email`, `participant_phone`, `school_name`, `education_level` → `registration_number`, status `pending_payment` |
-| GET | `/registrations` | login | user: miliknya, admin: semua; query `event_id`, `status`, `q`, `page`, `limit` |
-| GET | `/registrations/:id` | login | detail + event + pembayaran |
-| POST | `/registrations/:id/cancel` | user | batal (hanya `pending_payment`) |
-| PATCH | `/registrations/:id/status` | admin | `status` (koreksi manual) |
-| GET | `/events/:id/registrations/export` | admin | unduh daftar pendaftar `format=csv` untuk presensi |
+| POST | `/events/{slug}/register` | User | Body: `nama_lengkap`, `asal_sekolah`, `nama_orang_tua`, `jenjang` (max 50), `no_whatsapp` (format `628xxxxxxxxx`, 7-12 digit setelah `628`). Lihat tabel respons di bawah |
+| GET | `/registrations` | User | Riwayat pendaftaran milik sendiri (beserta `event`), 10 per halaman |
+| GET | `/registrations/{id}` | User | Detail pendaftaran. `403` jika bukan milik sendiri |
+| POST | `/registrations/{id}/pay` | User | Buat/ambil Snap token Midtrans. Respons: `{ snap_token, client_key, midtrans_order_id, expired_at }`. `422` jika tidak `menunggu_bayar` atau sudah kadaluarsa |
+| GET | `/registrations/{id}/certificate` | User | Download sertifikat PDF. `404` jika belum tersedia |
 
-Status pendaftaran: `pending_payment` → (dibayar) `confirmed`. Gagal/kedaluwarsa/dibatalkan → `cancelled`.
+Respons `POST /events/{slug}/register`:
 
-## Spreadsheet (admin)
-| | Path | Akses | Isi |
+| Kondisi | Status |
+|---|---|
+| Pendaftaran baru | `201` + data pendaftaran (kode `REG-001`, status `menunggu_bayar`) |
+| Pernah batal/kadaluarsa, daftar ulang (baris lama dipakai lagi) | `200` |
+| Sudah `lunas` di event ini | `409` |
+| Masih `menunggu_bayar` dan belum kadaluarsa | `409` + `data` pendaftaran yang ada |
+| Event tidak dibuka (status bukan `buka` / di luar periode) | `422` |
+
+## 5. Buku (publik)
+
+| Method | Path | Akses | Isi |
 |---|---|---|---|
-| PUT | `/events/:id/spreadsheet` | admin | `spreadsheet_id`, `spreadsheet_url`, `worksheet_name`, `is_active` |
-| GET | `/events/:id/spreadsheet` | admin | integrasi event + `spreadsheet_url` untuk redirect |
-| GET | `/events/:id/spreadsheet/logs` | admin | log sinkron, query `sync_status`, `page`, `limit` |
-| POST | `/registrations/:id/sync` | admin | ulang sinkron 1 pendaftar |
+| GET | `/books` | Guest | Buku aktif, filter `?q=` (judul/penulis), terbaru dulu, 12 per halaman |
+| GET | `/books/{slug}` | Guest | Detail buku, `404` jika tidak aktif |
 
-Sinkron: pembayaran valid → pendaftar masuk ke spreadsheet event (1 event = 1 spreadsheet). Status log `pending` → `success` / `failed`, gagal dicoba ulang otomatis.
+Tambahan field: `cover_url`.
 
-## Juara & Sertifikat
-| | Path | Akses | Isi |
+## 6. Keranjang
+
+| Method | Path | Akses | Isi |
 |---|---|---|---|
-| POST | `/events/:id/winners` | admin | `registration_id`, `rank`, `announcement_date` |
-| GET | `/events/:id/winners/manage` | admin | daftar juara untuk pengelolaan |
-| PUT | `/winners/:id` | admin | ubah `rank` / `announcement_date` |
-| DELETE | `/winners/:id` | admin | hapus juara |
-| PUT | `/events/:id/certificate-templates/:type` | admin | upload template PDF (`multipart`, field `file`); `:type` = `participation`/`winner` |
-| GET | `/events/:id/certificate-templates` | admin | daftar template event |
-| POST | `/events/:id/certificates/issue` | admin | `certificate_type` → buat PDF massal dari template |
-| GET | `/certificates` | user | sertifikat milik sendiri |
-| GET | `/certificates/:id/download` | user | unduh PDF (hanya pemilik) |
+| GET | `/cart` | User | `{ items: [{ id, book_id, judul, slug, cover_url, harga, stok, qty, subtotal }], total }`. Total dihitung saat tampil |
+| POST | `/cart` | User | Body: `book_id`, `qty` (min 1). Jika buku sudah ada di keranjang, qty **ditambahkan**. `422` jika melebihi stok. Respons `201` |
+| PATCH | `/cart/{id}` | User | Body: `qty` (min 1), **mengganti** qty. `422` jika melebihi stok, `403` jika bukan milik sendiri |
+| DELETE | `/cart/{id}` | User | Hapus item |
 
-Nama peserta dicetak di tengah, di bawah keterangan juara / ikut serta. Penerbitan massal aman diulang (sertifikat yang sudah ada dilewati).
+## 7. Checkout & Pesanan Buku
 
-## Buku
-| | Path | Akses | Isi |
+| Method | Path | Akses | Isi |
 |---|---|---|---|
-| GET | `/books` | umum | query `q`, `min_price`, `max_price`, `sort`, `page`, `limit` (hanya `is_active`) |
-| GET | `/books/:slug` | umum | detail buku |
-| GET | `/books/manage` | admin | semua buku termasuk nonaktif |
-| POST | `/books` | admin | `title`, `description`, `price`, `weight_grams`, `stock`, opsional `slug`, `image` (`multipart`), `is_active` |
-| PUT | `/books/:id` | admin | ubah buku / stok |
-| DELETE | `/books/:id` | admin | hapus (jika pernah dipesan → `is_active = false`) |
+| POST | `/checkout` | User | Body: `address_id` (alamat milik sendiri). Keranjang jadi pesanan (kode `ODR-001`), stok dikurangi, keranjang dikosongkan. Respons `201` + `items.book`. `422` jika keranjang kosong, buku tidak tersedia, atau stok kurang |
+| GET | `/orders` | User | Riwayat pesanan, 10 per halaman |
+| GET | `/orders/{id}` | User | Detail pesanan + item. `403` jika bukan milik sendiri |
+| POST | `/orders/{id}/pay` | User | Sama seperti bayar pendaftaran: `{ snap_token, client_key, midtrans_order_id, expired_at }` |
+| POST | `/orders/{id}/cancel` | User | Hanya status `menunggu_bayar`; stok dikembalikan. Selain itu `422` |
+| POST | `/orders/{id}/complete` | User | Konfirmasi pesanan diterima. Hanya dari `dikirim` ke `selesai`, selain itu `422` |
 
-## Keranjang
-| | Path | Akses | Isi |
+## 8. Juara & Webhook
+
+| Method | Path | Akses | Isi |
 |---|---|---|---|
-| GET | `/cart` | user | item, `subtotal`, `total_weight_grams` |
-| POST | `/cart/items` | user | `book_id`, `quantity` |
-| PATCH | `/cart/items/:id` | user | `quantity` |
-| DELETE | `/cart/items/:id` | user | hapus item |
-| DELETE | `/cart` | user | kosongkan keranjang |
+| GET | `/juara` | Guest | Peserta yang sertifikatnya sudah digenerate (rank 1-30), filter `?event_id=`. Isi: `event`, `rank`, `nilai`, `nama_lengkap`, `asal_sekolah`, `jenjang` |
+| POST | `/midtrans/notification` | Midtrans | Notifikasi pembayaran. Divalidasi lewat `signature_key`. Respons `{ message: "OK" }`, atau `403` jika signature tidak valid |
 
-## Ongkir (RajaOngkir, berat + tujuan)
-| | Path | Akses | Isi |
+---
+
+## Admin (prefix `/admin`)
+
+### 9. Dashboard, Event & Peserta
+
+| Method | Path | Akses | Isi |
 |---|---|---|---|
-| GET | `/shipping/destinations?q=` | user | cari tujuan → `courier_destination_code`, `label` |
-| POST | `/shipping/quotes` | user | `address_id`, `couriers` → daftar `courier_code`, `service_code`, `shipping_cost`, `total_weight_grams`, `expires_at`, `id` |
+| GET | `/admin/dashboard` | Admin | `total_user`, `total_event`, `pendaftar_lunas`, `pesanan_perlu_dikirim`, `pendapatan_event`, `pendapatan_buku` |
+| GET | `/admin/events` | Admin | Semua event + `peserta_lunas`, filter `?status=`, 15 per halaman |
+| POST | `/admin/events` | Admin | `multipart/form-data`. Wajib: `judul`, `deskripsi`, `harga` (integer min 0), `pendaftaran_mulai`, `pendaftaran_selesai` (setelah mulai), `tanggal_event`, `lokasi`, `status` (`draft`/`buka`/`tutup`/`selesai`). Opsional: `poster` (gambar, max 2 MB). `slug` dibuat otomatis dari judul. Respons `201` |
+| GET | `/admin/events/{id}` | Admin | Detail + `peserta_lunas` |
+| POST | `/admin/events/{id}` | Admin | **Update**: kirim `_method=PUT`. Semua field opsional |
+| DELETE | `/admin/events/{id}` | Admin | `422` jika event sudah punya pendaftar (ubah status saja) |
+| GET | `/admin/events/{id}/registrations` | Admin | Peserta per event. Filter `?status=`, `?q=` (nama/sekolah/kode), 20 per halaman |
 
-Berat dihitung server dari keranjang, tarif mengikuti kurir asli. Pilihan kurir/layanan bisa disesuaikan nanti.
+### 10. Nilai & Ranking
 
-## Pesanan Buku
-| | Path | Akses | Isi |
+| Method | Path | Akses | Isi |
 |---|---|---|---|
-| POST | `/orders` | user | `address_id`, `shipping_quote_id` → `order_number`, `total_amount`, `expires_at` |
-| GET | `/orders` | login | user: miliknya, admin: semua; query `status`, `q`, `from`, `to`, `page`, `limit` |
-| GET | `/orders/:id` | login | detail + item + pembayaran + pengiriman |
-| POST | `/orders/:id/cancel` | user | batal (hanya `pending_payment`), stok dikembalikan |
-| PATCH | `/orders/:id/status` | admin | `status` |
+| GET | `/admin/events/{id}/nilai` | Admin | Peserta `lunas` urut `paid_at`: `registration_id`, `kode`, `nama_lengkap`, `asal_sekolah`, `jenjang`, `paid_at`, `nilai`, `rank` |
+| POST | `/admin/events/{id}/nilai` | Admin | Body: `registration_id`, `nilai` (0-100). Input atau ubah nilai satu peserta. Semua rank di event itu direset ke `null` |
+| POST | `/admin/events/{id}/ranking` | Admin | Hitung ranking. `422` + `belum_dinilai` jika masih ada peserta lunas tanpa nilai. Respons: daftar nilai terbaru |
 
-Status pesanan: `pending_payment` → (dibayar) `processing` → `shipped` → `completed`. Gagal/kedaluwarsa/dibatalkan → `cancelled`.
+### 11. Sertifikat
 
-## Pengiriman (admin)
-| | Path | Akses | Isi |
+| Method | Path | Akses | Isi |
 |---|---|---|---|
-| POST | `/orders/:id/shipment` | admin | `courier_code`, `service_code`, `tracking_number` (order harus `processing`) |
-| PATCH | `/shipments/:id` | admin | `status` (`pending`/`shipped`/`delivered`/`returned`), `tracking_number` |
+| GET | `/admin/events/{id}/certificate-template` | Admin | Template event, plus `file_url`. `404` jika belum ada |
+| POST | `/admin/events/{id}/certificate-template` | Admin | `multipart/form-data` (upsert, 1 template per event). `file` (jpg/jpeg/png, max 4 MB, wajib saat pertama kali), `name_x`, `name_y` (integer, satuan pt dari kiri atas), `font_family` (huruf/angka/spasi/`-`, max 50), `font_size` (8-200), `font_color` (`#RRGGBB`). `201` baru, `200` diperbarui |
+| GET | `/admin/events/{id}/certificates` | Admin | Daftar sertifikat: `id`, `kode`, `nama_lengkap`, `url`, `generated_at` |
+| POST | `/admin/events/{id}/certificates/generate` | Admin | Generate PDF untuk rank 1-30. Respons `{ message, jumlah }`. `422` jika template belum dibuat atau ranking belum dihitung |
 
-`shipped` → `shipped_at` terisi, order `shipped`. `delivered` → `delivered_at` terisi, order `completed`.
+### 12. Buku & Pesanan (Admin)
 
-## Pembayaran
-| | Path | Akses | Isi |
+| Method | Path | Akses | Isi |
 |---|---|---|---|
-| POST | `/payments/midtrans` | user | `registration_id` **atau** `order_id` → `amount`, `expires_at`, `snap_token`, `redirect_url` |
-| POST | `/payments/midtrans/notification` | webhook | notifikasi Midtrans |
-| GET | `/payments/whatsapp-link` | user | query `registration_id` / `order_id` → `whatsapp_url` (pesan terisi otomatis) |
-| GET | `/payments/:id` | login | detail (user: miliknya) |
-| GET | `/payments` | admin | query `status`, `payment_method`, `from`, `to`, `page`, `limit` |
-| POST | `/payments` | admin | buat pembayaran WhatsApp: `registration_id` / `order_id`, `amount` |
-| POST | `/payments/:id/confirm` | admin | konfirmasi pembayaran WhatsApp |
-| POST | `/payments/:id/cancel` | admin | batalkan |
+| GET | `/admin/books` | Admin | Semua buku (termasuk nonaktif), filter `?q=`, 15 per halaman |
+| POST | `/admin/books` | Admin | `multipart/form-data`. Wajib: `judul`, `penulis`, `deskripsi`, `harga` (integer min 0), `stok` (integer min 0). Opsional: `cover` (gambar, max 2 MB), `is_active` (boolean). `slug` otomatis. Respons `201` |
+| GET | `/admin/books/{id}` | Admin | Detail buku |
+| POST | `/admin/books/{id}` | Admin | **Update**: kirim `_method=PUT`. Semua field opsional |
+| DELETE | `/admin/books/{id}` | Admin | Soft delete, item buku itu dihapus dari semua keranjang |
+| GET | `/admin/orders` | Admin | Filter `?status=`, `?q=` (kode/penerima), 20 per halaman |
+| GET | `/admin/orders/{id}` | Admin | Detail pesanan + item + data user |
+| PATCH | `/admin/orders/{id}/ship` | Admin | `dibayar` ke `dikirim`. Selain `dibayar` dapat `422` |
 
-Status pembayaran: `pending` → `paid` / `expired` / `cancelled` / `failed`.
+---
 
-Webhook Midtrans: `settlement`/`capture` → `paid` · `expire` → `expired` · `cancel` → `cancelled` · `deny` → `failed`.
-
-## Pengguna (admin)
-| | Path | Isi |
-|---|---|---|
-| GET | `/users` | query `q`, `status`, `role`, `page`, `limit` |
-| PATCH | `/users/:id/status` | `status` (`active`/`inactive`/`suspended`) |
-| PUT | `/users/:id/roles` | `role_ids: [..]` |
-
-## Dashboard (admin)
-| | Path | Isi |
-|---|---|---|
-| GET | `/dashboard` | query `from`, `to`, `event_id` → ringkasan (total pendaftar, pendapatan event, pendapatan buku, pembayaran pending) + data grafik (pendaftar per hari, per event, pendapatan per bulan, buku terlaris) |
-
-## Aturan penting
-1. Event **selalu berbayar**. Pendaftar wajib punya akun (login); guest hanya boleh melihat event, buku, dan juara.
-2. Pendaftaran hanya bisa saat event `published` dan di antara `registration_start`–`registration_end`; kuota menghitung `pending_payment` + `confirmed`; satu user satu pendaftaran aktif per event.
-3. Batas bayar **2 jam** (`expires_at`) untuk semua pembayaran (Midtrans & WhatsApp), lewat itu otomatis `expired` dan pendaftaran/pesanan jadi `cancelled`.
-4. Pembayaran WhatsApp dibuat dan dikonfirmasi admin. Biaya transaksi Midtrans ditanggung pembeli (masuk ke `amount`).
-5. Satu pembayaran untuk **salah satu** target: `registration_id` atau `order_id`.
-6. Stok buku dikurangi saat order dibuat dan dikembalikan jika order batal/kedaluwarsa. Semua perubahan stok dalam transaksi dan tidak boleh negatif.
-7. Ongkir dan total **dihitung di server**, angka dari client tidak dipakai. `shipping_quote` harus masih berlaku saat checkout.
-8. Order menyimpan snapshot alamat, judul, harga, dan berat buku saat beli.
-9. Webhook Midtrans diverifikasi signature-nya dan aman dipanggil berulang.
-10. Tidak ada verifikasi dokumen dan tidak ada scan tiket; di lokasi peserta cukup menyebut nama, presensi pakai daftar hasil export.
-11. Sertifikat berformat PDF dari template panitia; peserta langsung bisa mengunduh setelah admin menerbitkan.
-12. Job terjadwal: expire pembayaran & pesanan, retry sinkron spreadsheet, hapus `shipping_quotes` kedaluwarsa.
