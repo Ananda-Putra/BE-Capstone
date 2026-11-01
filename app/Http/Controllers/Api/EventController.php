@@ -10,7 +10,8 @@ class EventController extends Controller
 {
     public function index()
     {
-        return Event::where('status', '!=', 'draft')
+        return Event::with('subjects:id,event_id,nama')
+            ->where('status', '!=', 'draft')
             ->orderByDesc('tanggal_event')
             ->paginate(10)
             ->through(fn ($e) => $this->payload($e));
@@ -19,6 +20,8 @@ class EventController extends Controller
     public function show(Event $event)
     {
         abort_if($event->status === 'draft', 404);
+
+        $event->load('subjects:id,event_id,nama');
 
         return $this->payload($event);
     }

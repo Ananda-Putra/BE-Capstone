@@ -7,15 +7,17 @@ use App\Models\Event;
 use App\Models\Nilai;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class NilaiController extends Controller
 {
-    // Peserta lunas beserta nilainya
-    public function index(Event $event)
+    public function index(Request $request, Event $event)
     {
         return $event->registrations()
             ->where('status', 'lunas')
-            ->with('nilai:id,registration_id,nilai,rank')
+            ->when($request->subject_id, fn ($q, $id) => $q->where('subject_id', $id))
+            ->with(['nilai:id,registration_id,nilai,rank', 'subject:id,nama'])
+            ->orderBy('subject_id')
             ->orderBy('paid_at')
             ->get()
             ->map(fn ($r) => [
@@ -24,6 +26,8 @@ class NilaiController extends Controller
                 'nama_lengkap'    => $r->nama_lengkap,
                 'asal_sekolah'    => $r->asal_sekolah,
                 'jenjang'         => $r->jenjang,
+                'subject_id'      => $r->subject_id,
+                'mata_pelajaran'  => $r->subject?->nama,
                 'paid_at'         => $r->paid_at,
                 'nilai'           => $r->nilai?->nilai,
                 'rank'            => $r->nilai?->rank,
@@ -48,8 +52,9 @@ class NilaiController extends Controller
                 ['nilai' => $data['nilai'], 'input_by' => $request->user()->id]
             );
 
-            // nilai berubah -> ranking lama tidak valid lagi
-            Nilai::whereHas('registration', fn ($q) => $q->where('event_id', $event->id))
+            Nilai::whereHas('registration', fn ($q) => $q
+                    ->where('event_id', $event->id)
+                    ->where('subject_id', $reg->subject_id))
                 ->update(['rank' => null]);
 
             return $n->fresh();
@@ -58,23 +63,41 @@ class NilaiController extends Controller
         return response()->json($nilai);
     }
 
-    // Hitung ranking: nilai tertinggi, lalu paid_at paling awal
-    public function hitungRanking(Event $event)
+    // Hitung ranking SATU mata pelajaran: nilai tertinggi, lalu paid_at paling awal
+    public function hitungRanking(Request $request, Event $event)
     {
-        $lunas   = $event->registrations()->where('status', 'lunas')->count();
-        $dinilai = Nilai::whereHas('registration', fn ($q) => $q->where('event_id', $event->id)->where('status', 'lunas'))->count();
+        $data = $request->validate([
+            'subject_id' => [
+                'required', 'integer',
+                Rule::exists('subjects', 'id')->where('event_id', $event->id),
+            ],
+        ]);
+
+        $sid = $data['subject_id'];
+
+        $lunas = $event->registrations()
+            ->where('status', 'lunas')
+            ->where('subject_id', $sid)
+            ->count();
+
+        $dinilai = Nilai::whereHas('registration', fn ($q) => $q
+                ->where('event_id', $event->id)
+                ->where('status', 'lunas')
+                ->where('subject_id', $sid))
+            ->count();
 
         if ($lunas === 0 || $dinilai < $lunas) {
             return response()->json([
-                'message' => 'Semua peserta lunas harus punya nilai dulu.',
+                'message'       => 'Semua peserta lunas di mata pelajaran ini harus punya nilai dulu.',
                 'belum_dinilai' => $lunas - $dinilai,
             ], 422);
         }
 
-        DB::transaction(function () use ($event) {
+        DB::transaction(function () use ($event, $sid) {
             $ids = Nilai::query()
                 ->join('event_registrations as r', 'r.id', '=', 'nilai.registration_id')
                 ->where('r.event_id', $event->id)
+                ->where('r.subject_id', $sid)
                 ->where('r.status', 'lunas')
                 ->orderByDesc('nilai.nilai')
                 ->orderBy('r.paid_at')
@@ -86,6 +109,6 @@ class NilaiController extends Controller
             }
         });
 
-        return $this->index($event);
+        return $this->index($request, $event);
     }
 }

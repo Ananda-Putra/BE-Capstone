@@ -19,6 +19,7 @@ use App\Http\Controllers\Api\Admin\EventController as AdminEventController;
 use App\Http\Controllers\Api\Admin\NilaiController;
 use App\Http\Controllers\Api\Admin\OrderController as AdminOrderController;
 use App\Http\Controllers\Api\Admin\RegistrationController as AdminRegistrationController;
+use App\Http\Controllers\Api\Admin\SubjectController;
 use Illuminate\Support\Facades\Route;
 
 //Guest
@@ -97,4 +98,10 @@ Route::middleware(['auth:sanctum', 'role:admin'])->prefix('admin')->group(functi
     Route::get('/orders',                [AdminOrderController::class, 'index']);
     Route::get('/orders/{order}',        [AdminOrderController::class, 'show']);
     Route::patch('/orders/{order}/ship', [AdminOrderController::class, 'ship']);
+
+    // Mata pelajaran
+    Route::get('/events/{event}/subjects',  [SubjectController::class, 'index']);
+    Route::post('/events/{event}/subjects', [SubjectController::class, 'store']);
+    Route::put('/subjects/{subject}',       [SubjectController::class, 'update']);
+    Route::delete('/subjects/{subject}',    [SubjectController::class, 'destroy']);
 });

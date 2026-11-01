@@ -48,4 +48,9 @@ class Event extends Model
             ->where('pendaftaran_mulai', '<=', now())
             ->where('pendaftaran_selesai', '>=', now());
     }
+
+    public function subjects(): HasMany
+    {
+        return $this->hasMany(Subject::class);
+    }
 }

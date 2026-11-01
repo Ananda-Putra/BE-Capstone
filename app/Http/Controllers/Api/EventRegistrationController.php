@@ -9,13 +9,14 @@ use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 
 class EventRegistrationController extends Controller
 {
     // Riwayat Pendaftaran
     public function index(Request $request)
     {
-        return EventRegistration::with('event')
+        return EventRegistration::with('event', 'subject')
             ->where('user_id', $request->user()->id)
             ->latest()
             ->paginate(10);
@@ -25,18 +26,23 @@ class EventRegistrationController extends Controller
     {
         abort_unless($registration->user_id === $request->user()->id, 403);
 
-        return $registration->load('event');
+        return $registration->load('event', 'subject');
     }
 
     public function store(Request $request, Event $event)
     {
         $form = $request->validate([
+            'subject_id'     => [
+                'required', 'integer',
+                Rule::exists('subjects', 'id')->where('event_id', $event->id),
+            ],
             'nama_lengkap'   => ['required', 'string', 'max:255'],
             'asal_sekolah'   => ['required', 'string', 'max:255'],
             'nama_orang_tua' => ['required', 'string', 'max:255'],
             'jenjang'        => ['required', 'string', 'max:50'],
             'no_whatsapp'    => ['required', 'regex:/^628\d{7,12}$/'],
         ], [
+            'subject_id.exists' => 'Mata pelajaran tidak valid untuk event ini.',
             'no_whatsapp.regex' => 'Nomor WhatsApp harus diawali 628, contoh: 6281234567890.',
         ]);
 
