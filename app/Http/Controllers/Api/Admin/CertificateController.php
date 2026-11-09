@@ -7,35 +7,59 @@ use App\Models\Certificate;
 use App\Models\CertificateTemplate;
 use App\Models\Event;
 use App\Models\EventRegistration;
+use App\Models\Subject;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 
 class CertificateController extends Controller
 {
-    public function index(Event $event)
+    public function index(Request $request, Event $event)
     {
-        return Certificate::with('registration:id,kode,nama_lengkap,asal_sekolah')
-            ->whereHas('registration', fn ($q) => $q->where('event_id', $event->id))
+        return Certificate::with(['registration:id,kode,nama_lengkap,asal_sekolah,subject_id,jenjang', 'registration.subject:id,nama'])
+            ->whereHas('registration', function ($q) use ($event, $request) {
+                $q->where('event_id', $event->id);
+                if ($request->filled('subject_id')) {
+                    $q->where('subject_id', $request->subject_id);
+                }
+                if ($request->filled('jenjang')) {
+                    $q->where('jenjang', $request->jenjang);
+                }
+            })
             ->get()
             ->map(fn ($c) => [
-                'id'           => $c->id,
-                'kode'         => $c->registration->kode,
-                'nama_lengkap' => $c->registration->nama_lengkap,
-                'url'          => asset('storage/' . $c->file_path),
-                'generated_at' => $c->generated_at,
+                'id'             => $c->id,
+                'kode'           => $c->registration->kode,
+                'nama_lengkap'   => $c->registration->nama_lengkap,
+                'mata_pelajaran' => $c->registration->subject?->nama,
+                'jenjang'        => $c->registration->jenjang,
+                'url'            => asset('storage/' . $c->file_path),
+                'generated_at'   => $c->generated_at,
             ]);
     }
 
-    // Generate sertifikat untuk rank 1-30
-    public function generate(Event $event)
+    // Generate sertifikat untuk rank 1-30, scoped per subject + jenjang
+    public function generate(Request $request, Event $event, Subject $subject)
     {
-        $template = CertificateTemplate::where('event_id', $event->id)->first();
+        abort_unless($subject->event_id === $event->id, 404, 'Subject tidak ditemukan di event ini.');
+
+        $data = $request->validate([
+            'jenjang' => ['required', 'string', 'max:20'],
+        ]);
+        $jenjang = $data['jenjang'];
+
+        $template = CertificateTemplate::where('event_id', $event->id)
+            ->where('subject_id', $subject->id)
+            ->where('jenjang', $jenjang)
+            ->first();
 
         if (! $template) {
             return response()->json(['message' => 'Template sertifikat belum dibuat.'], 422);
         }
 
         $regs = EventRegistration::where('event_id', $event->id)
+            ->where('subject_id', $subject->id)
+            ->where('jenjang', $jenjang)
             ->whereHas('nilai', fn ($q) => $q->whereNotNull('rank')->where('rank', '<=', 30))
             ->get();
 
@@ -60,8 +84,11 @@ class CertificateController extends Controller
             );
         }
 
-        // hapus sertifikat peserta yang sudah tidak masuk rank 1-30 (setelah hitung ulang)
-        Certificate::whereHas('registration', fn ($q) => $q->where('event_id', $event->id))
+        // hapus sertifikat peserta subject+jenjang ini yang sudah tidak masuk rank 1-30
+        Certificate::whereHas('registration', fn ($q) => $q
+                ->where('event_id', $event->id)
+                ->where('subject_id', $subject->id)
+                ->where('jenjang', $jenjang))
             ->whereNotIn('registration_id', $regs->pluck('id'))
             ->get()
             ->each(function ($c) use ($disk) {

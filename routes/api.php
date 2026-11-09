@@ -86,10 +86,10 @@ Route::middleware(['auth:sanctum', 'role:admin'])->prefix('admin')->group(functi
     Route::post('/events/{event}/ranking', [NilaiController::class, 'hitungRanking']);
 
     // Sertifikat
-    Route::get('/events/{event}/certificate-template',   [CertificateTemplateController::class, 'show']);
-    Route::post('/events/{event}/certificate-template',  [CertificateTemplateController::class, 'store']);
-    Route::get('/events/{event}/certificates',           [AdminCertificateController::class, 'index']);
-    Route::post('/events/{event}/certificates/generate', [AdminCertificateController::class, 'generate']);
+    Route::get('/events/{event}/subjects/{subject}/certificate-template',  [CertificateTemplateController::class, 'show']);
+    Route::post('/events/{event}/subjects/{subject}/certificate-template', [CertificateTemplateController::class, 'store']);
+    Route::get('/events/{event}/subjects/{subject}/certificates', [AdminCertificateController::class, 'index']);
+    Route::post('/events/{event}/subjects/{subject}/certificates/generate', [AdminCertificateController::class, 'generate']);
 
     // Buku
     Route::apiResource('books', AdminBookController::class);

@@ -13,6 +13,7 @@ class Book extends Model
         'judul',
         'slug',
         'penulis',
+        'kategori',
         'deskripsi',
         'cover',
         'harga',

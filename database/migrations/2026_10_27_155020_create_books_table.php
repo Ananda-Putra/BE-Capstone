@@ -13,9 +13,10 @@ return new class extends Migration
             $table->string('judul');
             $table->string('slug')->unique();
             $table->string('penulis');
+            $table->enum('kategori', ['Matematika', 'Sains', 'Bahasa Inggris', 'IPS'])->nullable();
             $table->text('deskripsi');
             $table->string('cover')->nullable();
-            $table->unsignedInteger('harga'); // sudah termasuk ongkir se-Pulau Jawa
+            $table->unsignedInteger('harga');
             $table->unsignedInteger('stok')->default(0);
             $table->boolean('is_active')->default(true);
             $table->softDeletes();

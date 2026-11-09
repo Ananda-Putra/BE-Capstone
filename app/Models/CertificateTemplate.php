@@ -10,6 +10,8 @@ class CertificateTemplate extends Model
 {
     protected $fillable = [
         'event_id',
+        'subject_id',
+        'jenjang',
         'file_path',
         'name_x',
         'name_y',
@@ -21,6 +23,11 @@ class CertificateTemplate extends Model
     public function event(): BelongsTo
     {
         return $this->belongsTo(Event::class);
+    }
+
+    public function subject(): BelongsTo
+    {
+        return $this->belongsTo(Subject::class);
     }
 
     public function certificates(): HasMany
