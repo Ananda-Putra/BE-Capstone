@@ -1,0 +1,1584 @@
+openapi: 3.0.3
+info:
+  title: API Olimpiade & Penjualan Buku
+  version: 1.0.0
+  description: >
+    REST API website olimpiade yayasan (event lomba dan penjualan buku).
+    Autentikasi memakai Laravel Sanctum: ambil token dari /login atau /register,
+    lalu klik Authorize. Endpoint admin butuh akun dengan role admin.
+    Format respons: sukses berupa objek atau array langsung, aksi berupa {message},
+    daftar memakai paginasi bawaan Laravel, gagal berupa {message} atau {message, errors}.
+servers:
+  - url: /api
+tags:
+  - name: Auth
+  - name: Alamat
+  - name: Event
+  - name: Pendaftaran
+  - name: Buku
+  - name: Keranjang
+  - name: Pesanan
+  - name: Pembayaran
+  - name: Juara
+  - name: Admin - Dashboard
+  - name: Admin - Event
+  - name: Admin - Mata Pelajaran
+  - name: Admin - Nilai
+  - name: Admin - Sertifikat
+  - name: Admin - Buku
+  - name: Admin - Pesanan
+security:
+  - bearerAuth: []
+
+paths:
+  /register:
+    post:
+      tags: [Auth]
+      summary: Registrasi akun baru (role otomatis user)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, email, password, password_confirmation]
+              properties:
+                name: { type: string, maxLength: 255 }
+                email: { type: string, format: email, maxLength: 255 }
+                password: { type: string, minLength: 8 }
+                password_confirmation: { type: string }
+                phone: { type: string, maxLength: 20, nullable: true }
+      responses:
+        '201':
+          description: Akun dibuat
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/User' }
+                  token: { type: string }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /login:
+    post:
+      tags: [Auth]
+      summary: Login dengan email dan password
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string }
+      responses:
+        '200':
+          description: Login berhasil
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/User' }
+                  token: { type: string }
+        '422':
+          description: Validasi gagal atau kredensial salah (message "Invalid credentials")
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /logout:
+    post:
+      tags: [Auth]
+      summary: Logout (hapus token yang sedang dipakai)
+      responses:
+        '200': { $ref: '#/components/responses/MessageOk' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+
+  /me:
+    get:
+      tags: [Auth]
+      summary: Data akun yang sedang login
+      responses:
+        '200':
+          description: Data akun
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+    put:
+      tags: [Auth]
+      summary: Ubah profil
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string, maxLength: 255 }
+                email: { type: string, format: email, maxLength: 255 }
+                phone: { type: string, maxLength: 20, nullable: true }
+      responses:
+        '200':
+          description: Profil diperbarui
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user: { $ref: '#/components/schemas/User' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /addresses:
+    get:
+      tags: [Alamat]
+      summary: Daftar alamat milik sendiri (default paling atas)
+      responses:
+        '200':
+          description: Daftar alamat
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Address' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+    post:
+      tags: [Alamat]
+      summary: Tambah alamat (alamat pertama otomatis default)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddressForm' }
+      responses:
+        '201':
+          description: Alamat dibuat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Address' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /addresses/{address}:
+    parameters:
+      - $ref: '#/components/parameters/AddressPath'
+    put:
+      tags: [Alamat]
+      summary: Ubah alamat (PATCH juga diterima)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddressForm' }
+      responses:
+        '200':
+          description: Alamat diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Address' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+    delete:
+      tags: [Alamat]
+      summary: Hapus alamat (jika default, alamat terbaru jadi default)
+      responses:
+        '200': { $ref: '#/components/responses/MessageOk' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /addresses/{address}/default:
+    patch:
+      tags: [Alamat]
+      summary: Jadikan alamat sebagai default
+      parameters:
+        - $ref: '#/components/parameters/AddressPath'
+      responses:
+        '200':
+          description: Alamat default diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Address' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /events:
+    get:
+      tags: [Event]
+      summary: Daftar event selain draft (10 per halaman, tanggal_event terbaru)
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/PageQ'
+      responses:
+        '200':
+          description: Daftar event
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paginated'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/Event' }
+
+  /events/{slug}:
+    get:
+      tags: [Event]
+      summary: Detail event beserta mata pelajaran
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/SlugPath'
+      responses:
+        '200':
+          description: Detail event
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /events/{slug}/register:
+    post:
+      tags: [Pendaftaran]
+      summary: Daftar event (1 user 1 event, batas bayar 2 jam)
+      parameters:
+        - $ref: '#/components/parameters/SlugPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegistrationForm' }
+      responses:
+        '201':
+          description: Pendaftaran baru dibuat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Registration' }
+        '200':
+          description: Daftar ulang (pendaftaran sebelumnya batal atau kadaluarsa, baris lama dipakai lagi)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Registration' }
+        '409':
+          description: Sudah lunas, atau masih menunggu bayar dan belum kadaluarsa (ada field data)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+                  data: { $ref: '#/components/schemas/Registration' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '422':
+          description: Validasi gagal, mata pelajaran tidak valid untuk event ini, atau pendaftaran sedang tidak dibuka
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /registrations:
+    get:
+      tags: [Pendaftaran]
+      summary: Riwayat pendaftaran milik sendiri (10 per halaman)
+      parameters:
+        - $ref: '#/components/parameters/PageQ'
+      responses:
+        '200':
+          description: Riwayat pendaftaran
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paginated'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/Registration' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+
+  /registrations/{registration}:
+    get:
+      tags: [Pendaftaran]
+      summary: Detail pendaftaran milik sendiri
+      parameters:
+        - $ref: '#/components/parameters/RegistrationPath'
+      responses:
+        '200':
+          description: Detail pendaftaran
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Registration' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /registrations/{registration}/pay:
+    post:
+      tags: [Pembayaran]
+      summary: Buat atau ambil Snap token Midtrans untuk pendaftaran
+      parameters:
+        - $ref: '#/components/parameters/RegistrationPath'
+      responses:
+        '200':
+          description: Snap token
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Snap' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422':
+          description: Pendaftaran sudah lunas atau kadaluarsa
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /registrations/{registration}/certificate:
+    get:
+      tags: [Pendaftaran]
+      summary: Unduh sertifikat PDF
+      parameters:
+        - $ref: '#/components/parameters/RegistrationPath'
+      responses:
+        '200':
+          description: File PDF sertifikat
+          content:
+            application/pdf:
+              schema: { type: string, format: binary }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /books:
+    get:
+      tags: [Buku]
+      summary: Daftar buku aktif (12 per halaman)
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/PageQ'
+        - $ref: '#/components/parameters/SearchQ'
+      responses:
+        '200':
+          description: Daftar buku
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paginated'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/Book' }
+
+  /books/{slug}:
+    get:
+      tags: [Buku]
+      summary: Detail buku (404 jika tidak aktif)
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/SlugPath'
+      responses:
+        '200':
+          description: Detail buku
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Book' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /juara:
+    get:
+      tags: [Juara]
+      summary: Daftar juara rank 1-30 yang sertifikatnya sudah digenerate
+      security: []
+      parameters:
+        - { name: event_id, in: query, schema: { type: integer } }
+        - { name: subject_id, in: query, schema: { type: integer } }
+      responses:
+        '200':
+          description: Daftar juara
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Juara' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /midtrans/notification:
+    post:
+      tags: [Pembayaran]
+      summary: Webhook notifikasi Midtrans (divalidasi signature_key)
+      description: |
+        Dipanggil oleh Midtrans, bukan oleh aplikasi.
+
+        Signature valid jika SHA-512 dari order_id + status_code + gross_amount + server key
+        sama dengan signature_key. Jika tidak sama, respons 403.
+
+        Jika signature valid, respons selalu 200, termasuk saat order_id tidak dikenal atau
+        gross_amount berbeda dari yang tersimpan (notifikasi diabaikan tanpa error).
+
+        Efek ke data:
+        - settlement, atau capture dengan fraud_status accept: payment dicatat lunas.
+          Pendaftaran menjadi lunas (paid_at dipakai untuk tie-break ranking).
+          Pesanan menjadi dibayar.
+        - expire: pendaftaran menjadi kadaluarsa. Pesanan menjadi kadaluarsa dan stok dikembalikan.
+        - status lain (pending, deny, cancel, failure): hanya transaction_status di payment
+          yang diperbarui, status pendaftaran dan pesanan tidak berubah.
+        - Notifikasi telat atau duplikat tidak menurunkan payment yang sudah lunas.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              required: [order_id, status_code, gross_amount, signature_key]
+              properties:
+                order_id: { type: string, example: REG-001, description: 'Sama dengan kode, atau kode-2 dst untuk transaksi ulang' }
+                status_code: { type: string, example: '200' }
+                gross_amount: { type: string, example: '150000.00' }
+                signature_key: { type: string }
+                transaction_status:
+                  type: string
+                  enum: [pending, settlement, capture, expire, deny, cancel, failure]
+                fraud_status: { type: string, enum: [accept, challenge, deny] }
+                transaction_id: { type: string }
+                payment_type: { type: string, example: bank_transfer }
+      responses:
+        '200':
+          description: Notifikasi diterima (signature valid)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+        '403':
+          description: Signature tidak valid
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+
+  /cart:
+    get:
+      tags: [Keranjang]
+      summary: Isi keranjang beserta total (dihitung saat tampil)
+      responses:
+        '200':
+          description: Isi keranjang
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/CartLine' }
+                  total: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+    post:
+      tags: [Keranjang]
+      summary: Tambah buku ke keranjang (qty ditambahkan jika sudah ada)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [book_id, qty]
+              properties:
+                book_id: { type: integer }
+                qty: { type: integer, minimum: 1 }
+      responses:
+        '201':
+          description: Item keranjang
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CartItem' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: Validasi gagal atau stok tidak cukup
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /cart/{cartItem}:
+    parameters:
+      - $ref: '#/components/parameters/CartItemPath'
+    patch:
+      tags: [Keranjang]
+      summary: Ganti jumlah item
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [qty]
+              properties:
+                qty: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Item keranjang
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CartItem' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422':
+          description: Validasi gagal atau stok tidak cukup
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    delete:
+      tags: [Keranjang]
+      summary: Hapus item dari keranjang
+      responses:
+        '200': { $ref: '#/components/responses/MessageOk' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /checkout:
+    post:
+      tags: [Pesanan]
+      summary: Checkout keranjang menjadi pesanan (stok dikurangi, keranjang dikosongkan)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [address_id]
+              properties:
+                address_id: { type: integer }
+      responses:
+        '201':
+          description: Pesanan dibuat (kode ODR-001, batas bayar 2 jam)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: Keranjang kosong, buku tidak tersedia, atau stok tidak cukup
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /orders:
+    get:
+      tags: [Pesanan]
+      summary: Riwayat pesanan milik sendiri (10 per halaman)
+      parameters:
+        - $ref: '#/components/parameters/PageQ'
+      responses:
+        '200':
+          description: Riwayat pesanan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paginated'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/Order' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+
+  /orders/{order}:
+    get:
+      tags: [Pesanan]
+      summary: Detail pesanan milik sendiri
+      parameters:
+        - $ref: '#/components/parameters/OrderPath'
+      responses:
+        '200':
+          description: Detail pesanan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /orders/{order}/pay:
+    post:
+      tags: [Pembayaran]
+      summary: Buat atau ambil Snap token Midtrans untuk pesanan
+      parameters:
+        - $ref: '#/components/parameters/OrderPath'
+      responses:
+        '200':
+          description: Snap token
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Snap' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422':
+          description: Pesanan sudah dibayar, dibatalkan, atau kadaluarsa
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /orders/{order}/cancel:
+    post:
+      tags: [Pesanan]
+      summary: Batalkan pesanan menunggu_bayar (stok dikembalikan)
+      parameters:
+        - $ref: '#/components/parameters/OrderPath'
+      responses:
+        '200':
+          description: Pesanan dibatalkan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422':
+          description: Pesanan tidak bisa dibatalkan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /orders/{order}/complete:
+    post:
+      tags: [Pesanan]
+      summary: Konfirmasi pesanan diterima (dikirim menjadi selesai)
+      parameters:
+        - $ref: '#/components/parameters/OrderPath'
+      responses:
+        '200':
+          description: Pesanan selesai
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422':
+          description: Pesanan belum dikirim
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /admin/dashboard:
+    get:
+      tags: [Admin - Dashboard]
+      summary: Ringkasan dashboard
+      responses:
+        '200':
+          description: Ringkasan
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  total_user: { type: integer }
+                  total_event: { type: integer }
+                  pendaftar_lunas: { type: integer }
+                  pesanan_perlu_dikirim: { type: integer }
+                  pendapatan_event: { type: integer }
+                  pendapatan_buku: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/events:
+    get:
+      tags: [Admin - Event]
+      summary: Semua event beserta peserta_lunas (15 per halaman)
+      parameters:
+        - $ref: '#/components/parameters/PageQ'
+        - { name: status, in: query, schema: { type: string, enum: [draft, buka, tutup, selesai] } }
+      responses:
+        '200':
+          description: Daftar event
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paginated'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/Event' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Admin - Event]
+      summary: Tambah event (slug dibuat otomatis dari judul)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/EventForm'
+                - type: object
+                  required: [judul, deskripsi, harga, pendaftaran_mulai, pendaftaran_selesai, tanggal_event, lokasi, status]
+                  properties:
+                    poster: { type: string, format: binary, description: Gambar maks 2 MB }
+      responses:
+        '201':
+          description: Event dibuat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /admin/events/{event}:
+    parameters:
+      - $ref: '#/components/parameters/EventPath'
+    get:
+      tags: [Admin - Event]
+      summary: Detail event + peserta_lunas
+      responses:
+        '200':
+          description: Detail event
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Admin - Event]
+      summary: Ubah event tanpa upload poster (semua field opsional)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EventForm' }
+      responses:
+        '200':
+          description: Event diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+    post:
+      tags: [Admin - Event]
+      summary: Ubah event dengan upload poster (POST + _method=PUT)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/EventForm'
+                - type: object
+                  required: [_method]
+                  properties:
+                    _method: { type: string, enum: [PUT] }
+                    poster: { type: string, format: binary, description: Gambar maks 2 MB }
+      responses:
+        '200':
+          description: Event diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Event' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+    delete:
+      tags: [Admin - Event]
+      summary: Hapus event (ditolak jika sudah punya pendaftar)
+      responses:
+        '200': { $ref: '#/components/responses/MessageOk' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422':
+          description: Event sudah punya pendaftar
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+
+  /admin/events/{event}/registrations:
+    get:
+      tags: [Admin - Event]
+      summary: Peserta per event (20 per halaman)
+      parameters:
+        - $ref: '#/components/parameters/EventPath'
+        - $ref: '#/components/parameters/PageQ'
+        - { name: status, in: query, schema: { type: string, enum: [menunggu_bayar, lunas, batal, kadaluarsa] } }
+        - { name: subject_id, in: query, schema: { type: integer } }
+        - { name: q, in: query, description: Cari nama, asal sekolah, atau kode, schema: { type: string } }
+      responses:
+        '200':
+          description: Daftar peserta
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paginated'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/Registration' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/events/{event}/subjects:
+    parameters:
+      - $ref: '#/components/parameters/EventPath'
+    get:
+      tags: [Admin - Mata Pelajaran]
+      summary: Daftar mata pelajaran event beserta peserta_lunas
+      responses:
+        '200':
+          description: Daftar mata pelajaran
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Subject' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Admin - Mata Pelajaran]
+      summary: Tambah mata pelajaran (nama unik per event)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubjectForm' }
+      responses:
+        '201':
+          description: Mata pelajaran dibuat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subject' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /admin/subjects/{subject}:
+    parameters:
+      - $ref: '#/components/parameters/SubjectPath'
+    put:
+      tags: [Admin - Mata Pelajaran]
+      summary: Ubah nama mata pelajaran
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubjectForm' }
+      responses:
+        '200':
+          description: Mata pelajaran diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subject' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+    delete:
+      tags: [Admin - Mata Pelajaran]
+      summary: Hapus mata pelajaran (ditolak jika sudah punya pendaftar)
+      responses:
+        '200': { $ref: '#/components/responses/MessageOk' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422':
+          description: Mata pelajaran sudah punya pendaftar
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+
+  /admin/events/{event}/nilai:
+    parameters:
+      - $ref: '#/components/parameters/EventPath'
+    get:
+      tags: [Admin - Nilai]
+      summary: Peserta lunas beserta nilai dan rank
+      parameters:
+        - { name: subject_id, in: query, schema: { type: integer } }
+      responses:
+        '200':
+          description: Daftar nilai
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/NilaiRow' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Admin - Nilai]
+      summary: Input atau ubah nilai satu peserta (rank mapel itu direset)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [registration_id, nilai]
+              properties:
+                registration_id: { type: integer }
+                nilai: { type: number, minimum: 0, maximum: 100 }
+      responses:
+        '200':
+          description: Nilai tersimpan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Nilai' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /admin/events/{event}/ranking:
+    post:
+      tags: [Admin - Nilai]
+      summary: Hitung ranking satu mata pelajaran (nilai tertinggi, lalu paid_at paling awal)
+      parameters:
+        - $ref: '#/components/parameters/EventPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [subject_id]
+              properties:
+                subject_id: { type: integer }
+      responses:
+        '200':
+          description: Daftar nilai terbaru untuk mata pelajaran yang dihitung
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/NilaiRow' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422':
+          description: Validasi gagal, atau masih ada peserta lunas yang belum dinilai (field belum_dinilai)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+                  belum_dinilai: { type: integer }
+                  errors: { type: object, additionalProperties: { type: array, items: { type: string } } }
+
+  /admin/events/{event}/subjects/{subject}/certificate-template:
+    parameters:
+      - $ref: '#/components/parameters/EventPath'
+      - $ref: '#/components/parameters/SubjectPath'
+    get:
+      tags: [Admin - Sertifikat]
+      summary: Template sertifikat per event + mapel + jenjang
+      parameters:
+        - { name: jenjang, in: query, required: true, schema: { type: string, maxLength: 20 } }
+      responses:
+        '200':
+          description: Template beserta file_url
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CertificateTemplate' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404':
+          description: Template belum dibuat, atau mapel bukan milik event ini
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+        '422':
+          description: Parameter jenjang belum diisi
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+    post:
+      tags: [Admin - Sertifikat]
+      summary: Buat atau ubah template (upsert per event + mapel + jenjang)
+      description: File wajib saat template pertama kali dibuat, opsional saat mengubah.
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [jenjang, name_x, name_y, font_family, font_size, font_color]
+              properties:
+                jenjang: { type: string, maxLength: 20 }
+                file: { type: string, format: binary, description: jpg/jpeg/png maks 4 MB }
+                name_x: { type: integer, minimum: 0, description: Posisi x nama (pt dari kiri) }
+                name_y: { type: integer, minimum: 0, description: Posisi y nama (pt dari atas) }
+                font_family: { type: string, maxLength: 50, example: Arial }
+                font_size: { type: integer, minimum: 8, maximum: 200 }
+                font_color: { type: string, example: '#000000' }
+      responses:
+        '201':
+          description: Template dibuat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CertificateTemplate' }
+        '200':
+          description: Template diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CertificateTemplate' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /admin/events/{event}/subjects/{subject}/certificates:
+    get:
+      tags: [Admin - Sertifikat]
+      summary: Daftar sertifikat yang sudah digenerate
+      description: Filter memakai query subject_id dan jenjang. Parameter path subject tidak dipakai oleh controller.
+      parameters:
+        - $ref: '#/components/parameters/EventPath'
+        - $ref: '#/components/parameters/SubjectPath'
+        - { name: subject_id, in: query, schema: { type: integer } }
+        - { name: jenjang, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Daftar sertifikat
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CertificateItem' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/events/{event}/subjects/{subject}/certificates/generate:
+    post:
+      tags: [Admin - Sertifikat]
+      summary: Generate sertifikat PDF rank 1-30 untuk mapel + jenjang
+      parameters:
+        - $ref: '#/components/parameters/EventPath'
+        - $ref: '#/components/parameters/SubjectPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [jenjang]
+              properties:
+                jenjang: { type: string, maxLength: 20 }
+      responses:
+        '200':
+          description: Sertifikat digenerate
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+                  jumlah: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422':
+          description: Validasi gagal, template belum dibuat, atau ranking belum dihitung
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+
+  /admin/books:
+    get:
+      tags: [Admin - Buku]
+      summary: Semua buku termasuk nonaktif (15 per halaman)
+      parameters:
+        - $ref: '#/components/parameters/PageQ'
+        - $ref: '#/components/parameters/SearchQ'
+      responses:
+        '200':
+          description: Daftar buku
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paginated'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/Book' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [Admin - Buku]
+      summary: Tambah buku (slug dibuat otomatis dari judul)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/BookForm'
+                - type: object
+                  required: [judul, penulis, deskripsi, harga, stok]
+                  properties:
+                    cover: { type: string, format: binary, description: Gambar maks 2 MB }
+      responses:
+        '201':
+          description: Buku dibuat
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Book' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /admin/books/{book}:
+    parameters:
+      - $ref: '#/components/parameters/BookPath'
+    get:
+      tags: [Admin - Buku]
+      summary: Detail buku
+      responses:
+        '200':
+          description: Detail buku
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Book' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    put:
+      tags: [Admin - Buku]
+      summary: Ubah buku tanpa upload cover (semua field opsional)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BookForm' }
+      responses:
+        '200':
+          description: Buku diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Book' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+    post:
+      tags: [Admin - Buku]
+      summary: Ubah buku dengan upload cover (POST + _method=PUT)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/BookForm'
+                - type: object
+                  required: [_method]
+                  properties:
+                    _method: { type: string, enum: [PUT] }
+                    cover: { type: string, format: binary, description: Gambar maks 2 MB }
+      responses:
+        '200':
+          description: Buku diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Book' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+    delete:
+      tags: [Admin - Buku]
+      summary: Hapus buku (soft delete, item dihapus dari semua keranjang)
+      responses:
+        '200': { $ref: '#/components/responses/MessageOk' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/orders:
+    get:
+      tags: [Admin - Pesanan]
+      summary: Semua pesanan (20 per halaman)
+      parameters:
+        - $ref: '#/components/parameters/PageQ'
+        - { name: status, in: query, schema: { type: string, enum: [menunggu_bayar, dibayar, dikirim, selesai, batal, kadaluarsa] } }
+        - { name: q, in: query, description: Cari kode atau penerima, schema: { type: string } }
+      responses:
+        '200':
+          description: Daftar pesanan
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Paginated'
+                  - type: object
+                    properties:
+                      data:
+                        type: array
+                        items: { $ref: '#/components/schemas/Order' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /admin/orders/{order}:
+    get:
+      tags: [Admin - Pesanan]
+      summary: Detail pesanan beserta item dan data user
+      parameters:
+        - $ref: '#/components/parameters/OrderPath'
+      responses:
+        '200':
+          description: Detail pesanan
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /admin/orders/{order}/ship:
+    patch:
+      tags: [Admin - Pesanan]
+      summary: Ubah status pesanan dari dibayar menjadi dikirim
+      parameters:
+        - $ref: '#/components/parameters/OrderPath'
+      responses:
+        '200':
+          description: Pesanan dikirim
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422':
+          description: Status pesanan bukan dibayar
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Token Sanctum dari /login atau /register
+
+  parameters:
+    PageQ: { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+    SearchQ: { name: q, in: query, description: Cari judul atau penulis, schema: { type: string } }
+    SlugPath: { name: slug, in: path, required: true, schema: { type: string } }
+    EventPath: { name: event, in: path, required: true, description: ID event, schema: { type: integer } }
+    SubjectPath: { name: subject, in: path, required: true, description: ID mata pelajaran, schema: { type: integer } }
+    BookPath: { name: book, in: path, required: true, description: ID buku, schema: { type: integer } }
+    OrderPath: { name: order, in: path, required: true, description: ID pesanan, schema: { type: integer } }
+    RegistrationPath: { name: registration, in: path, required: true, description: ID pendaftaran, schema: { type: integer } }
+    AddressPath: { name: address, in: path, required: true, description: ID alamat, schema: { type: integer } }
+    CartItemPath: { name: cartItem, in: path, required: true, description: ID item keranjang, schema: { type: integer } }
+
+  responses:
+    MessageOk:
+      description: Berhasil
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Message' }
+    Unauthenticated:
+      description: Belum login atau token tidak valid
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Message' }
+    Forbidden:
+      description: Bukan pemilik data, atau bukan admin
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Message' }
+    NotFound:
+      description: Data tidak ditemukan
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Message' }
+    Unprocessable:
+      description: Validasi gagal
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Message:
+      type: object
+      properties:
+        message: { type: string }
+    Error:
+      type: object
+      properties:
+        message: { type: string }
+        errors:
+          type: object
+          additionalProperties: { type: array, items: { type: string } }
+    Paginated:
+      type: object
+      properties:
+        current_page: { type: integer }
+        data: { type: array, items: { type: object } }
+        first_page_url: { type: string }
+        from: { type: integer, nullable: true }
+        last_page: { type: integer }
+        last_page_url: { type: string }
+        links: { type: array, items: { type: object } }
+        next_page_url: { type: string, nullable: true }
+        path: { type: string }
+        per_page: { type: integer }
+        prev_page_url: { type: string, nullable: true }
+        to: { type: integer, nullable: true }
+        total: { type: integer }
+    User:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string }
+        email: { type: string, format: email }
+        phone: { type: string, nullable: true }
+        role: { type: string, enum: [admin, user] }
+    Address:
+      type: object
+      properties:
+        id: { type: integer }
+        user_id: { type: integer }
+        label: { type: string }
+        penerima: { type: string }
+        no_hp: { type: string }
+        provinsi: { type: string }
+        kota: { type: string }
+        kecamatan: { type: string }
+        kode_pos: { type: string }
+        alamat_lengkap: { type: string }
+        is_default: { type: boolean }
+    AddressForm:
+      type: object
+      required: [label, penerima, no_hp, provinsi, kota, kecamatan, kode_pos, alamat_lengkap]
+      properties:
+        label: { type: string, maxLength: 50 }
+        penerima: { type: string, maxLength: 255 }
+        no_hp: { type: string, maxLength: 20 }
+        provinsi: { type: string, maxLength: 100 }
+        kota: { type: string, maxLength: 100 }
+        kecamatan: { type: string, maxLength: 100 }
+        kode_pos: { type: string, maxLength: 10 }
+        alamat_lengkap: { type: string }
+        is_default: { type: boolean }
+    Subject:
+      type: object
+      properties:
+        id: { type: integer }
+        event_id: { type: integer }
+        nama: { type: string }
+        peserta_lunas: { type: integer, description: Hanya muncul di endpoint admin }
+    SubjectForm:
+      type: object
+      required: [nama]
+      properties:
+        nama: { type: string, maxLength: 100 }
+    Event:
+      type: object
+      properties:
+        id: { type: integer }
+        judul: { type: string }
+        slug: { type: string }
+        deskripsi: { type: string }
+        poster: { type: string, nullable: true }
+        poster_url: { type: string, nullable: true }
+        harga: { type: integer }
+        pendaftaran_mulai: { type: string, format: date-time }
+        pendaftaran_selesai: { type: string, format: date-time }
+        tanggal_event: { type: string, format: date-time }
+        lokasi: { type: string }
+        status: { type: string, enum: [draft, buka, tutup, selesai] }
+        bisa_daftar: { type: boolean }
+        peserta_lunas: { type: integer, description: Hanya muncul di endpoint admin }
+        subjects:
+          type: array
+          items: { $ref: '#/components/schemas/Subject' }
+    EventForm:
+      type: object
+      properties:
+        judul: { type: string, maxLength: 255 }
+        deskripsi: { type: string }
+        harga: { type: integer, minimum: 0 }
+        pendaftaran_mulai: { type: string, format: date-time }
+        pendaftaran_selesai: { type: string, format: date-time, description: Harus setelah pendaftaran_mulai saat membuat }
+        tanggal_event: { type: string, format: date-time }
+        lokasi: { type: string, maxLength: 255 }
+        status: { type: string, enum: [draft, buka, tutup, selesai] }
+    RegistrationForm:
+      type: object
+      required: [subject_id, nama_lengkap, asal_sekolah, nama_orang_tua, jenjang, no_whatsapp]
+      properties:
+        subject_id: { type: integer, description: Harus mata pelajaran milik event ini }
+        nama_lengkap: { type: string, maxLength: 255 }
+        asal_sekolah: { type: string, maxLength: 255 }
+        nama_orang_tua: { type: string, maxLength: 255 }
+        jenjang: { type: string, maxLength: 50 }
+        no_whatsapp: { type: string, pattern: '^628\d{7,12}$', example: '6281234567890' }
+    Registration:
+      type: object
+      properties:
+        id: { type: integer }
+        kode: { type: string, example: REG-001 }
+        user_id: { type: integer }
+        event_id: { type: integer }
+        subject_id: { type: integer, nullable: true }
+        nama_lengkap: { type: string }
+        asal_sekolah: { type: string }
+        nama_orang_tua: { type: string }
+        jenjang: { type: string }
+        no_whatsapp: { type: string }
+        status: { type: string, enum: [menunggu_bayar, lunas, batal, kadaluarsa] }
+        expired_at: { type: string, format: date-time, nullable: true }
+        paid_at: { type: string, format: date-time, nullable: true }
+        event: { $ref: '#/components/schemas/Event' }
+        subject: { $ref: '#/components/schemas/Subject' }
+        nilai: { $ref: '#/components/schemas/Nilai' }
+    Book:
+      type: object
+      properties:
+        id: { type: integer }
+        judul: { type: string }
+        slug: { type: string }
+        penulis: { type: string }
+        deskripsi: { type: string }
+        cover: { type: string, nullable: true }
+        cover_url: { type: string, nullable: true }
+        harga: { type: integer }
+        stok: { type: integer }
+        is_active: { type: boolean }
+        kategori: { type: string, nullable: true, enum: [Matematika, Sains, Bahasa Inggris, IPS] }
+    BookForm:
+      type: object
+      properties:
+        judul: { type: string, maxLength: 255 }
+        penulis: { type: string, maxLength: 255 }
+        deskripsi: { type: string }
+        harga: { type: integer, minimum: 0 }
+        stok: { type: integer, minimum: 0 }
+        is_active: { type: boolean }
+    CartItem:
+      type: object
+      properties:
+        id: { type: integer }
+        user_id: { type: integer }
+        book_id: { type: integer }
+        qty: { type: integer }
+    CartLine:
+      type: object
+      properties:
+        id: { type: integer }
+        book_id: { type: integer }
+        judul: { type: string }
+        slug: { type: string }
+        cover_url: { type: string, nullable: true }
+        harga: { type: integer }
+        stok: { type: integer }
+        qty: { type: integer }
+        subtotal: { type: integer }
+    OrderItem:
+      type: object
+      properties:
+        id: { type: integer }
+        order_id: { type: integer }
+        book_id: { type: integer }
+        qty: { type: integer }
+        harga_satuan: { type: integer }
+        subtotal: { type: integer }
+        book: { $ref: '#/components/schemas/Book' }
+    Order:
+      type: object
+      properties:
+        id: { type: integer }
+        kode: { type: string, example: ODR-001 }
+        user_id: { type: integer }
+        address_id: { type: integer, nullable: true }
+        penerima: { type: string }
+        no_hp: { type: string }
+        alamat_lengkap: { type: string }
+        total_harga: { type: integer }
+        status: { type: string, enum: [menunggu_bayar, dibayar, dikirim, selesai, batal, kadaluarsa] }
+        expired_at: { type: string, format: date-time, nullable: true }
+        paid_at: { type: string, format: date-time, nullable: true }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/OrderItem' }
+        user: { $ref: '#/components/schemas/User' }
+    Snap:
+      type: object
+      properties:
+        snap_token: { type: string }
+        client_key: { type: string }
+        midtrans_order_id: { type: string, example: ODR-001 }
+        expired_at: { type: string, format: date-time }
+    Nilai:
+      type: object
+      properties:
+        id: { type: integer }
+        registration_id: { type: integer }
+        nilai: { type: number }
+        rank: { type: integer, nullable: true }
+        input_by: { type: integer }
+    NilaiRow:
+      type: object
+      properties:
+        registration_id: { type: integer }
+        kode: { type: string }
+        nama_lengkap: { type: string }
+        asal_sekolah: { type: string }
+        jenjang: { type: string }
+        subject_id: { type: integer, nullable: true }
+        mata_pelajaran: { type: string, nullable: true }
+        paid_at: { type: string, format: date-time, nullable: true }
+        nilai: { type: number, nullable: true }
+        rank: { type: integer, nullable: true }
+    CertificateTemplate:
+      type: object
+      properties:
+        id: { type: integer }
+        event_id: { type: integer }
+        subject_id: { type: integer }
+        jenjang: { type: string }
+        file_path: { type: string }
+        file_url: { type: string, description: Hanya muncul di GET }
+        name_x: { type: integer }
+        name_y: { type: integer }
+        font_family: { type: string }
+        font_size: { type: integer }
+        font_color: { type: string }
+    CertificateItem:
+      type: object
+      properties:
+        id: { type: integer }
+        kode: { type: string }
+        nama_lengkap: { type: string }
+        mata_pelajaran: { type: string, nullable: true }
+        jenjang: { type: string }
+        url: { type: string }
+        generated_at: { type: string, format: date-time }
+    Juara:
+      type: object
+      properties:
+        event:
+          type: object
+          properties:
+            id: { type: integer }
+            judul: { type: string }
+            slug: { type: string }
+        mata_pelajaran: { type: string, nullable: true }
+        rank: { type: integer }
+        nilai: { type: number }
+        nama_lengkap: { type: string }
+        asal_sekolah: { type: string }
+        jenjang: { type: string }

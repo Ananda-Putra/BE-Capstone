@@ -20,22 +20,21 @@ class ExpiryService
         $this->closePayments(['registration_id' => $reg->id]);
     }
 
-    // status -> kadaluarsa, stok dikembalikan
     public function expireOrder(Order $order): void
     {
-        if ($order->status !== 'menunggu_bayar') {
-            return;
-        }
-
         DB::transaction(function () use ($order) {
-            $order->loadMissing('items');
+            $o = Order::with('items')->lockForUpdate()->find($order->id);
 
-            foreach ($order->items as $it) {
+            if (! $o || $o->status !== 'menunggu_bayar') {
+                return;
+            }
+
+            foreach ($o->items as $it) {
                 Book::withTrashed()->whereKey($it->book_id)->increment('stok', $it->qty);
             }
 
-            $order->forceFill(['status' => 'kadaluarsa'])->save();
-            $this->closePayments(['order_id' => $order->id]);
+            $o->forceFill(['status' => 'kadaluarsa'])->save();
+            $this->closePayments(['order_id' => $o->id]);
         });
     }
 

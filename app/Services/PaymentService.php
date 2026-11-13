@@ -6,6 +6,8 @@ use App\Models\EventRegistration;
 use App\Models\Order;
 use App\Models\Payment;
 use App\Models\User;
+use App\Models\Book;
+use Illuminate\Support\Facades\Log;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Midtrans\Transaction;
@@ -195,10 +197,12 @@ class PaymentService
         }
 
         if ($payment->order_id) {
-            $order = Order::lockForUpdate()->find($payment->order_id);
+            $order = Order::with('items')->lockForUpdate()->find($payment->order_id);
 
-            if ($order && in_array($order->status, ['menunggu_bayar', 'kadaluarsa', 'batal'], true)) {
+            if ($order && $order->status === 'menunggu_bayar') {
                 $order->forceFill(['status' => 'dibayar', 'paid_at' => $payment->paid_at])->save();
+            } elseif ($order && in_array($order->status, ['kadaluarsa', 'batal'], true)) {
+                $this->reviveOrder($order, $payment);
             }
         }
     }
@@ -218,5 +222,30 @@ class PaymentService
                 $this->expiry->expireOrder($order);
             }
         }
+    }
+
+    private function reviveOrder(Order $order, Payment $payment): void
+    {
+        $books = Book::withTrashed()
+            ->whereIn('id', $order->items->pluck('book_id'))
+            ->lockForUpdate()
+            ->get()
+            ->keyBy('id');
+
+        foreach ($order->items as $it) {
+            if (($books[$it->book_id]->stok ?? 0) < $it->qty) {
+                Log::warning('Pembayaran masuk setelah ' . $order->status . ', stok tidak cukup. Perlu refund manual.', [
+                    'order'   => $order->kode,
+                    'payment' => $payment->midtrans_order_id,
+                ]);
+                return;
+            }
+        }
+
+        foreach ($order->items as $it) {
+            $books[$it->book_id]->decrement('stok', $it->qty);
+        }
+
+        $order->forceFill(['status' => 'dibayar', 'paid_at' => $payment->paid_at])->save();
     }
 }
