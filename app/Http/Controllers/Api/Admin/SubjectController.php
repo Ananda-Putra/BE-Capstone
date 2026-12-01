@@ -3,57 +3,48 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\SubjectRequest;
 use App\Models\Event;
 use App\Models\Subject;
-use Illuminate\Http\Request;
-use Illuminate\Validation\Rule;
 
 class SubjectController extends Controller
 {
     public function index(Event $event)
     {
-        return $event->subjects()
+        $subjects = $event->subjects()
             ->withCount(['registrations as peserta_lunas' => fn ($q) => $q->where('status', 'lunas')])
             ->orderBy('nama')
             ->get();
+
+        if ($subjects->isEmpty()) {
+            return $this->failed('Mata pelajaran tidak ditemukan.', 404);
+        }
+
+        return $this->success('Mata pelajaran ditemukan.', ['subjects' => $subjects]);
     }
 
-    public function store(Request $request, Event $event)
+    public function store(SubjectRequest $request, Event $event)
     {
-        $data = $request->validate([
-            'nama' => [
-                'required', 'string', 'max:100',
-                Rule::unique('subjects', 'nama')->where('event_id', $event->id),
-            ],
-        ]);
+        $subject = $event->subjects()->create($request->validated());
 
-        return response()->json($event->subjects()->create($data), 201);
+        return $this->success('Mata pelajaran berhasil ditambahkan.', ['subject' => $subject], 201);
     }
 
-    public function update(Request $request, Subject $subject)
+    public function update(SubjectRequest $request, Subject $subject)
     {
-        $data = $request->validate([
-            'nama' => [
-                'required', 'string', 'max:100',
-                Rule::unique('subjects', 'nama')
-                    ->where('event_id', $subject->event_id)
-                    ->ignore($subject->id),
-            ],
-        ]);
+        $subject->update($request->validated());
 
-        $subject->update($data);
-
-        return $subject;
+        return $this->success('Mata pelajaran berhasil diperbarui.', ['subject' => $subject]);
     }
 
     public function destroy(Subject $subject)
     {
         if ($subject->registrations()->exists()) {
-            return response()->json(['message' => 'Mata pelajaran ini sudah punya pendaftar, tidak bisa dihapus.'], 422);
+            return $this->failed('Mata pelajaran ini sudah punya pendaftar, tidak bisa dihapus.');
         }
 
         $subject->delete();
 
-        return response()->json(['message' => 'Mata pelajaran dihapus.']);
+        return $this->success('Mata pelajaran dihapus.');
     }
 }

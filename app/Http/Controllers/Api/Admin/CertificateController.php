@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\CertificateGenerateRequest;
 use App\Models\Certificate;
 use App\Models\CertificateTemplate;
 use App\Models\Event;
@@ -16,7 +17,7 @@ class CertificateController extends Controller
 {
     public function index(Request $request, Event $event)
     {
-        return Certificate::with(['registration:id,kode,nama_lengkap,asal_sekolah,subject_id,jenjang', 'registration.subject:id,nama'])
+        $certificates = Certificate::with(['registration:id,kode,nama_lengkap,asal_sekolah,subject_id,jenjang', 'registration.subject:id,nama'])
             ->whereHas('registration', function ($q) use ($event, $request) {
                 $q->where('event_id', $event->id);
                 if ($request->filled('subject_id')) {
@@ -36,17 +37,22 @@ class CertificateController extends Controller
                 'url'            => asset('storage/' . $c->file_path),
                 'generated_at'   => $c->generated_at,
             ]);
+
+        if ($certificates->isEmpty()) {
+            return $this->failed('Sertifikat tidak ditemukan.', 404);
+        }
+
+        return $this->success('Sertifikat ditemukan.', ['certificates' => $certificates]);
     }
 
     // Generate sertifikat untuk rank 1-30, scoped per subject + jenjang
-    public function generate(Request $request, Event $event, Subject $subject)
+    public function generate(CertificateGenerateRequest $request, Event $event, Subject $subject)
     {
-        abort_unless($subject->event_id === $event->id, 404, 'Subject tidak ditemukan di event ini.');
+        if ($subject->event_id !== $event->id) {
+            return $this->failed('Subject tidak ditemukan di event ini.', 404);
+        }
 
-        $data = $request->validate([
-            'jenjang' => ['required', 'string', 'max:20'],
-        ]);
-        $jenjang = $data['jenjang'];
+        $jenjang = $request->validated('jenjang');
 
         $template = CertificateTemplate::where('event_id', $event->id)
             ->where('subject_id', $subject->id)
@@ -54,7 +60,7 @@ class CertificateController extends Controller
             ->first();
 
         if (! $template) {
-            return response()->json(['message' => 'Template sertifikat belum dibuat.'], 422);
+            return $this->failed('Template sertifikat belum dibuat.');
         }
 
         $regs = EventRegistration::where('event_id', $event->id)
@@ -64,7 +70,7 @@ class CertificateController extends Controller
             ->get();
 
         if ($regs->isEmpty()) {
-            return response()->json(['message' => 'Ranking belum dihitung.'], 422);
+            return $this->failed('Ranking belum dihitung.');
         }
 
         $disk = Storage::disk('public');
@@ -96,10 +102,9 @@ class CertificateController extends Controller
                 $c->delete();
             });
 
-        return response()->json(['message' => 'Sertifikat digenerate.', 'jumlah' => $regs->count()]);
+        return $this->success('Sertifikat berhasil digenerate.', ['jumlah' => $regs->count()]);
     }
 
-    // koordinat name_x / name_y dalam satuan pt dari pojok kiri atas (A4 landscape = 842 x 595 pt)
     private function html(string $bg, CertificateTemplate $t, string $nama): string
     {
         $nama = e($nama);

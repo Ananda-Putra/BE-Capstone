@@ -13,7 +13,7 @@ class DashboardController extends Controller
 {
     public function __invoke()
     {
-        return response()->json([
+        return $this->success('Data dashboard ditemukan.', [
             'total_user'            => User::where('role', 'user')->count(),
             'total_event'           => Event::count(),
             'pendaftar_lunas'       => EventRegistration::where('status', 'lunas')->count(),

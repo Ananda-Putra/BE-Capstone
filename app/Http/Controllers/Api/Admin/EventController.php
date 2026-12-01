@@ -2,45 +2,63 @@
 
 namespace App\Http\Controllers\Api\Admin;
 
+use App\Helpers\SlugHelper;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\EventRequest;
 use App\Models\Event;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
-use Illuminate\Validation\Rule;
 
 class EventController extends Controller
 {
     public function index(Request $request)
     {
-        return Event::withCount(['registrations as peserta_lunas' => fn ($q) => $q->where('status', 'lunas')])
+        $events = Event::withCount(['registrations as peserta_lunas' => fn ($q) => $q->where('status', 'lunas')])
             ->when($request->status, fn ($q, $s) => $q->where('status', $s))
             ->latest()
             ->paginate(15);
+
+        if ($events->isEmpty()) {
+            return $this->failed('Event tidak ditemukan.', 404);
+        }
+
+        return $this->success('Event ditemukan.', [
+            'events' => $events->items(),
+            'meta'   => [
+                'current_page' => $events->currentPage(),
+                'last_page'    => $events->lastPage(),
+                'per_page'     => $events->perPage(),
+                'total'        => $events->total(),
+            ],
+        ]);
     }
 
-    public function store(Request $request)
+    public function store(EventRequest $request)
     {
-        $data = $request->validate($this->rules(false));
+        $data = $request->validated();
 
-        $data['slug'] = $this->uniqueSlug($data['judul']);
+        $data['slug'] = SlugHelper::unique(Event::class, $data['judul'], 'event');
 
         if ($request->hasFile('poster')) {
             $data['poster'] = $request->file('poster')->store('posters', 'public');
         }
 
-        return response()->json(Event::forceCreate($data), 201);
+        $event = Event::forceCreate($data);
+
+        return $this->success('Event berhasil ditambahkan.', ['event' => $event], 201);
     }
 
     public function show(Event $event)
     {
-        return $event->loadCount(['registrations as peserta_lunas' => fn ($q) => $q->where('status', 'lunas')]);
+        $event->loadCount(['registrations as peserta_lunas' => fn ($q) => $q->where('status', 'lunas')]);
+
+        return $this->success('Event ditemukan.', ['event' => $event]);
     }
 
     // Upload file: kirim POST + field _method=PUT (multipart tidak terbaca di PUT asli)
-    public function update(Request $request, Event $event)
+    public function update(EventRequest $request, Event $event)
     {
-        $data = $request->validate($this->rules(true));
+        $data = $request->validated();
 
         if ($request->hasFile('poster')) {
             if ($event->poster) {
@@ -51,13 +69,13 @@ class EventController extends Controller
 
         $event->forceFill($data)->save();
 
-        return $event->fresh();
+        return $this->success('Event berhasil diperbarui.', ['event' => $event->fresh()]);
     }
 
     public function destroy(Event $event)
     {
         if ($event->registrations()->exists()) {
-            return response()->json(['message' => 'Event sudah punya pendaftar, ubah status jadi "tutup" atau "selesai" saja.'], 422);
+            return $this->failed('Event sudah punya pendaftar, ubah status jadi "tutup" atau "selesai" saja.');
         }
 
         if ($event->poster) {
@@ -65,36 +83,6 @@ class EventController extends Controller
         }
         $event->delete();
 
-        return response()->json(['message' => 'Event dihapus.']);
-    }
-
-    private function rules(bool $update): array
-    {
-        $r = $update ? 'sometimes' : 'required';
-
-        return [
-            'judul'               => [$r, 'string', 'max:255'],
-            'deskripsi'           => [$r, 'string'],
-            'poster'              => ['nullable', 'image', 'max:2048'],
-            'harga'               => [$r, 'integer', 'min:0'],
-            'pendaftaran_mulai'   => [$r, 'date'],
-            'pendaftaran_selesai' => array_merge([$r, 'date'], $update ? [] : ['after:pendaftaran_mulai']),
-            'tanggal_event'       => [$r, 'date'],
-            'lokasi'              => [$r, 'string', 'max:255'],
-            'status'              => [$r, Rule::in(['draft', 'buka', 'tutup', 'selesai'])],
-        ];
-    }
-
-    private function uniqueSlug(string $judul): string
-    {
-        $base = Str::slug($judul) ?: 'event';
-        $slug = $base;
-        $i = 2;
-
-        while (Event::where('slug', $slug)->exists()) {
-            $slug = $base . '-' . $i++;
-        }
-
-        return $slug;
+        return $this->success('Event dihapus.');
     }
 }

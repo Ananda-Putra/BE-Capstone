@@ -3,17 +3,18 @@
 namespace App\Http\Controllers\Api\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Admin\NilaiRequest;
+use App\Http\Requests\Admin\RankingRequest;
 use App\Models\Event;
 use App\Models\Nilai;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\Rule;
 
 class NilaiController extends Controller
 {
     public function index(Request $request, Event $event)
     {
-        return $event->registrations()
+        $nilai = $event->registrations()
             ->where('status', 'lunas')
             ->when($request->subject_id, fn ($q, $id) => $q->where('subject_id', $id))
             ->with(['nilai:id,registration_id,nilai,rank', 'subject:id,nama'])
@@ -32,15 +33,18 @@ class NilaiController extends Controller
                 'nilai'           => $r->nilai?->nilai,
                 'rank'            => $r->nilai?->rank,
             ]);
+
+        if ($nilai->isEmpty()) {
+            return $this->failed('Nilai tidak ditemukan.', 404);
+        }
+
+        return $this->success('Nilai ditemukan.', ['nilai' => $nilai]);
     }
 
     // Input / ubah nilai satu peserta
-    public function store(Request $request, Event $event)
+    public function store(NilaiRequest $request, Event $event)
     {
-        $data = $request->validate([
-            'registration_id' => ['required', 'integer'],
-            'nilai'           => ['required', 'numeric', 'between:0,100'],
-        ]);
+        $data = $request->validated();
 
         $reg = $event->registrations()
             ->where('status', 'lunas')
@@ -60,20 +64,13 @@ class NilaiController extends Controller
             return $n->fresh();
         });
 
-        return response()->json($nilai);
+        return $this->success('Nilai berhasil disimpan.', ['nilai' => $nilai]);
     }
 
     // Hitung ranking SATU mata pelajaran: nilai tertinggi, lalu paid_at paling awal
-    public function hitungRanking(Request $request, Event $event)
+    public function hitungRanking(RankingRequest $request, Event $event)
     {
-        $data = $request->validate([
-            'subject_id' => [
-                'required', 'integer',
-                Rule::exists('subjects', 'id')->where('event_id', $event->id),
-            ],
-        ]);
-
-        $sid = $data['subject_id'];
+        $sid = $request->validated('subject_id');
 
         $lunas = $event->registrations()
             ->where('status', 'lunas')
@@ -87,10 +84,11 @@ class NilaiController extends Controller
             ->count();
 
         if ($lunas === 0 || $dinilai < $lunas) {
-            return response()->json([
-                'message'       => 'Semua peserta lunas di mata pelajaran ini harus punya nilai dulu.',
-                'belum_dinilai' => $lunas - $dinilai,
-            ], 422);
+            return $this->failed(
+                'Semua peserta lunas di mata pelajaran ini harus punya nilai dulu.',
+                422,
+                ['belum_dinilai' => $lunas - $dinilai]
+            );
         }
 
         DB::transaction(function () use ($event, $sid) {
