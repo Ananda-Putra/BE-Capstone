@@ -11,6 +11,8 @@ use App\Http\Controllers\Api\JuaraController;
 use App\Http\Controllers\Api\MidtransWebhookController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\PaymentController;
+use App\Http\Controllers\Api\GalleryController;
+use App\Http\Controllers\Api\Admin\GalleryController as AdminGalleryController;
 use App\Http\Controllers\Api\Admin\BookController as AdminBookController;
 use App\Http\Controllers\Api\Admin\CertificateController as AdminCertificateController;
 use App\Http\Controllers\Api\Admin\CertificateTemplateController;
@@ -19,6 +21,7 @@ use App\Http\Controllers\Api\Admin\EventController as AdminEventController;
 use App\Http\Controllers\Api\Admin\NilaiController;
 use App\Http\Controllers\Api\Admin\OrderController as AdminOrderController;
 use App\Http\Controllers\Api\Admin\RegistrationController as AdminRegistrationController;
+use App\Http\Controllers\Api\Admin\UserController as AdminUserController;
 use App\Http\Controllers\Api\Admin\SubjectController;
 use Illuminate\Support\Facades\Route;
 
@@ -33,6 +36,7 @@ Route::get('/books',             [BookController::class, 'index']);
 Route::get('/books/{book:slug}', [BookController::class, 'show']);
 
 Route::get('/juara', [JuaraController::class, 'index']);
+Route::get('/galleries', [GalleryController::class, 'index']);
 
 // Webhook Midtrans (publik, diamankan lewat signature_key)
 Route::post('/midtrans/notification', MidtransWebhookController::class);
@@ -104,4 +108,15 @@ Route::middleware(['auth:sanctum', 'role:admin'])->prefix('admin')->group(functi
     Route::post('/events/{event}/subjects', [SubjectController::class, 'store']);
     Route::put('/subjects/{subject}',       [SubjectController::class, 'update']);
     Route::delete('/subjects/{subject}',    [SubjectController::class, 'destroy']);
+
+    // Transaksi
+    Route::get('/payments',           [PaymentController::class, 'index']);
+    Route::get('/payments/{payment}', [PaymentController::class, 'show']);
+
+    // Pengguna
+    Route::get('/users',               [AdminUserController::class, 'index']);
+    Route::get('/users/{user}',        [AdminUserController::class, 'show']);
+    Route::patch('/users/{user}/role', [AdminUserController::class, 'updateRole']);
+    Route::delete('/users/{user}',     [AdminUserController::class, 'destroy']);
+    Route::apiResource('galleries', AdminGalleryController::class)->only(['index', 'store', 'destroy']);
 });

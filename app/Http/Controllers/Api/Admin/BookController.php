@@ -56,9 +56,14 @@ class BookController extends Controller
     }
 
     // Upload cover: kirim POST + field _method=PUT
+    // Upload cover: kirim POST + field _method=PUT
     public function update(BookRequest $request, Book $book)
     {
         $data = $request->validated();
+
+        if (isset($data['judul']) && $data['judul'] !== $book->judul) {
+            $data['slug'] = SlugHelper::unique(Book::class, $data['judul'], 'buku', true);
+        }
 
         if ($request->hasFile('cover')) {
             if ($book->cover) {

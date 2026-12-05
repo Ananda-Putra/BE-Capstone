@@ -13,6 +13,72 @@ use Illuminate\Support\Facades\DB;
 
 class PaymentController extends Controller
 {
+    // --- ENDPOINT ADMIN ---
+
+    public function index(Request $request)
+    {
+        $payments = Payment::with([
+                'registration:id,kode,user_id,event_id,nama_lengkap,status,paid_at',
+                'registration.event:id,judul',
+                'registration.user:id,name,email',
+                'order:id,kode,user_id,penerima,status,paid_at',
+                'order.user:id,name,email',
+            ])
+            ->when($request->jenis === 'event', fn ($q) => $q->whereNotNull('registration_id'))
+            ->when($request->jenis === 'order', fn ($q) => $q->whereNotNull('order_id'))
+            ->when($request->status, function ($q, $s) {
+                match ($s) {
+                    'paid'    => $q->whereIn('transaction_status', ['settlement', 'capture']),
+                    'pending' => $q->where('transaction_status', 'pending'),
+                    'expired' => $q->whereIn('transaction_status', ['expire', 'expired']),
+                    'failed'  => $q->whereIn('transaction_status', ['cancel', 'deny', 'failure']),
+                    default   => $q->where('transaction_status', $s),
+                };
+            })
+            ->when($request->q, function ($q, $s) {
+                $q->where(function ($w) use ($s) {
+                    $w->where('midtrans_order_id', 'like', "%{$s}%")
+                      ->orWhereHas('registration', fn ($r) => $r
+                          ->where('kode', 'like', "%{$s}%")
+                          ->orWhere('nama_lengkap', 'like', "%{$s}%"))
+                      ->orWhereHas('order', fn ($o) => $o
+                          ->where('kode', 'like', "%{$s}%")
+                          ->orWhere('penerima', 'like', "%{$s}%"));
+                });
+            })
+            ->latest()
+            ->paginate(20);
+
+        if ($payments->isEmpty()) {
+            return $this->failed('Transaksi tidak ditemukan.', 404);
+        }
+
+        return $this->success('Transaksi ditemukan.', [
+            'payments' => $payments->items(),
+            'meta'     => [
+                'current_page' => $payments->currentPage(),
+                'last_page'    => $payments->lastPage(),
+                'per_page'     => $payments->perPage(),
+                'total'        => $payments->total(),
+            ],
+        ]);
+    }
+
+    public function show(Payment $payment)
+    {
+        $payment->load([
+            'registration.event:id,judul,harga',
+            'registration.subject:id,nama',
+            'registration.user:id,name,email,phone',
+            'order.items.book',
+            'order.user:id,name,email,phone',
+        ]);
+
+        return $this->success('Transaksi ditemukan.', ['payment' => $payment]);
+    }
+
+    // --- ENDPOINT USER ---
+
     public function payRegistration(Request $request, EventRegistration $registration, MidtransService $midtrans)
     {
         abort_unless($registration->user_id === $request->user()->id, 403);

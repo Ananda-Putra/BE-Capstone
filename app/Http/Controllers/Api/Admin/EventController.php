@@ -60,6 +60,10 @@ class EventController extends Controller
     {
         $data = $request->validated();
 
+        if ($data['judul'] !== $event->judul) {
+            $data['slug'] = SlugHelper::unique(Event::class, $data['judul'], 'event');
+        }
+
         if ($request->hasFile('poster')) {
             if ($event->poster) {
                 Storage::disk('public')->delete($event->poster);
