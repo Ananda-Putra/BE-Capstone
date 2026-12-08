@@ -10,6 +10,7 @@ use App\Services\MidtransService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use App\Services\PaymentService;
 
 class PaymentController extends Controller
 {
@@ -200,5 +201,28 @@ class PaymentController extends Controller
         $payment->save();
 
         return $payment;
+    }
+    public function syncRegistration(Request $request, EventRegistration $registration, PaymentService $payments)
+    {
+        abort_unless($registration->user_id === $request->user()->id, 403);
+
+        $payments->syncOwnerPayment(['registration_id' => $registration->id]);
+
+        return response()->json([
+            'message' => 'Status pembayaran diperbarui.',
+            'data'    => $registration->fresh(['event', 'subject', 'payment']),
+        ]);
+    }
+
+    public function syncOrder(Request $request, Order $order, PaymentService $payments)
+    {
+        abort_unless($order->user_id === $request->user()->id, 403);
+
+        $payments->syncOwnerPayment(['order_id' => $order->id]);
+
+        return response()->json([
+            'message' => 'Status pembayaran diperbarui.',
+            'data'    => $order->fresh(['items.book', 'payment']),
+        ]);
     }
 }

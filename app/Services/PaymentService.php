@@ -248,4 +248,52 @@ class PaymentService
 
         $order->forceFill(['status' => 'dibayar', 'paid_at' => $payment->paid_at])->save();
     }
+
+    public function syncOwnerPayment(array $owner): ?Payment
+    {
+        $payment = Payment::where($owner)->latest('id')->first();
+
+        if (! $payment) {
+            return null;
+        }
+
+        $statusObj = Transaction::status($payment->midtrans_order_id);
+        $p = json_decode(json_encode($statusObj), true);
+
+        DB::transaction(function () use ($payment, $p) {
+            $locked = Payment::lockForUpdate()->find($payment->id);
+            if (! $locked) {
+                return;
+            }
+
+            $status = $p['transaction_status'] ?? '';
+            $fraud  = $p['fraud_status'] ?? null;
+            $lunas  = $status === 'settlement' || ($status === 'capture' && $fraud === 'accept');
+
+            if ($locked->paid_at && ! $lunas) {
+                return;
+            }
+
+            $locked->forceFill([
+                'transaction_id'     => $p['transaction_id'] ?? $locked->transaction_id,
+                'payment_type'       => $p['payment_type'] ?? $locked->payment_type,
+                'transaction_status' => $status,
+                'fraud_status'       => $fraud,
+                'raw_response'       => $p,
+            ]);
+
+            if ($lunas) {
+                $locked->paid_at = $locked->paid_at ?? now();
+                $locked->save();
+                $this->markPaid($locked);
+            } elseif ($status === 'expire') {
+                $locked->save();
+                $this->markExpired($locked);
+            } else {
+                $locked->save();
+            }
+        });
+
+        return $payment->fresh();
+    }
 }

@@ -73,6 +73,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/orders/{order}/pay',      [PaymentController::class, 'payOrder']);
     Route::post('/orders/{order}/cancel',   [OrderController::class, 'cancel']);
     Route::post('/orders/{order}/complete', [OrderController::class, 'complete']);
+
+    Route::post('/registrations/{registration}/sync-payment', [PaymentController::class, 'syncRegistration']);
+    Route::post('/orders/{order}/sync-payment', [PaymentController::class, 'syncOrder']);
 });
 
 //Admin

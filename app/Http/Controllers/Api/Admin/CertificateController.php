@@ -108,14 +108,16 @@ class CertificateController extends Controller
     private function html(string $bg, CertificateTemplate $t, string $nama): string
     {
         $nama = e($nama);
+        $left = $t->name_x - 400;
 
         return <<<HTML
             <html><head><meta charset="utf-8"><style>
             @page { margin: 0; }
             body { margin: 0; }
             .bg { position: absolute; left: 0; top: 0; width: 842pt; height: 595pt; }
-            .nama { position: absolute; left: {$t->name_x}pt; top: {$t->name_y}pt;
-                    font-family: '{$t->font_family}', sans-serif; font-size: {$t->font_size}pt; color: {$t->font_color}; }
+            .nama { position: absolute; left: {$left}pt; top: {$t->name_y}pt; width: 800pt; text-align: center;
+                    font-family: '{$t->font_family}', sans-serif; font-size: {$t->font_size}pt; color: {$t->font_color};
+                    line-height: 1; white-space: nowrap; }
             </style></head><body>
             <img class="bg" src="{$bg}">
             <div class="nama">{$nama}</div>
