@@ -15,71 +15,108 @@ use Illuminate\Support\Str;
 
 class OrderController extends Controller
 {
-    // Checkout: keranjang -> orders + order_items, stok dikurangi, keranjang dikosongkan
     public function store(Request $request)
     {
-        $data = $request->validate(['address_id' => ['required', 'integer']]);
+        $user = $request->user();
 
-        $user    = $request->user();
+        $data = $request->validate([
+            'address_id'      => ['required', 'integer'],
+            'book_id'         => ['required_without:cart_item_ids', 'integer', 'exists:books,id'],
+            'qty'             => ['required_with:book_id', 'integer', 'min:1'],
+            'cart_item_ids'   => ['required_without:book_id', 'array', 'min:1'],
+            'cart_item_ids.*' => ['integer'],
+        ]);
+
         $address = Address::where('user_id', $user->id)->findOrFail($data['address_id']);
 
-        return DB::transaction(function () use ($user, $address) {
-            $cart = CartItem::where('user_id', $user->id)->get();
+        $order = DB::transaction(function () use ($user, $address, $data) {
+            $checkoutLines = [];
 
-            if ($cart->isEmpty()) {
-                return response()->json(['message' => 'Keranjang kosong.'], 422);
-            }
+            if (! empty($data['book_id'])) {
+                // ALUR 1: BELI LANGSUNG (tanpa keranjang)
+                $book = Book::whereKey($data['book_id'])->lockForUpdate()->firstOrFail();
 
-            $books = Book::whereIn('id', $cart->pluck('book_id'))->lockForUpdate()->get()->keyBy('id');
-
-            $total = 0;
-            $lines = [];
-
-            foreach ($cart as $c) {
-                $b = $books->get($c->book_id);
-
-                if (! $b || ! $b->is_active) {
-                    return response()->json(['message' => 'Ada buku yang sudah tidak tersedia.'], 422);
-                }
-                if ($b->stok < $c->qty) {
-                    return response()->json(['message' => "Stok \"{$b->judul}\" tidak cukup (sisa {$b->stok})."], 422);
+                if ($book->stok < $data['qty']) {
+                    abort(422, "Stok buku {$book->judul} tidak mencukupi.");
                 }
 
-                $sub = $b->harga * $c->qty;
-                $total += $sub;
-                $lines[] = [
-                    'book_id'      => $b->id,
-                    'qty'          => $c->qty,
-                    'harga_satuan' => $b->harga,
-                    'subtotal'     => $sub,
+                $checkoutLines[] = [
+                    'book' => $book,
+                    'qty'  => (int) $data['qty'],
                 ];
+            } else {
+                // ALUR 2: CHECKOUT BARANG TERPILIH DARI KERANJANG
+                $cartItems = CartItem::where('user_id', $user->id)
+                    ->whereIn('id', $data['cart_item_ids'])
+                    ->get();
+
+                if ($cartItems->isEmpty()) {
+                    abort(422, 'Pilih minimal 1 buku di keranjang untuk checkout.');
+                }
+
+                foreach ($cartItems as $item) {
+                    $book = Book::whereKey($item->book_id)->lockForUpdate()->firstOrFail();
+
+                    if ($book->stok < $item->qty) {
+                        abort(422, "Stok buku {$book->judul} tidak mencukupi.");
+                    }
+
+                    $checkoutLines[] = [
+                        'book' => $book,
+                        'qty'  => (int) $item->qty,
+                    ];
+                }
+
+                // Hapus HANYA item yang di-checkout, sisakan item lain di keranjang
+                CartItem::where('user_id', $user->id)
+                    ->whereIn('id', $data['cart_item_ids'])
+                    ->delete();
             }
 
-            $order = (new Order)->forceFill([
-                'kode'           => 'TMP-' . Str::random(12),
+            $totalHarga = collect($checkoutLines)->sum(
+                fn ($line) => $line['book']->harga * $line['qty']
+            );
+
+            $alamatLengkap = collect([
+                $address->alamat_lengkap,
+                $address->kecamatan,
+                $address->kota,
+                trim(($address->provinsi ?? '') . ' ' . ($address->kode_pos ?? '')),
+            ])->filter()->implode(', ');
+
+            $kode = 'ORD-' . now()->format('Ymd') . '-' . strtoupper(Str::random(6));
+
+            $order = Order::create([
+                'kode'           => $kode,
                 'user_id'        => $user->id,
                 'address_id'     => $address->id,
                 'penerima'       => $address->penerima,
                 'no_hp'          => $address->no_hp,
-                'alamat_lengkap' => "{$address->alamat_lengkap}, {$address->kecamatan}, {$address->kota}, {$address->provinsi} {$address->kode_pos}",
-                'total_harga'    => $total,
+                'alamat_lengkap' => $alamatLengkap,
+                'total_harga'    => $totalHarga,
                 'status'         => 'menunggu_bayar',
-                'expired_at'     => now()->addHours(2),
+                'expired_at'     => now()->addHours(24),
             ]);
-            $order->save();
 
-            $order->forceFill(['kode' => 'ODR-' . str_pad($order->id, 3, '0', STR_PAD_LEFT)])->save();
+            foreach ($checkoutLines as $line) {
+                OrderItem::create([
+                    'order_id'     => $order->id,
+                    'book_id'      => $line['book']->id,
+                    'qty'          => $line['qty'],
+                    'harga_satuan' => $line['book']->harga,
+                    'subtotal'     => $line['book']->harga * $line['qty'],
+                ]);
 
-            OrderItem::insert(array_map(fn ($l) => $l + ['order_id' => $order->id], $lines));
-
-            foreach ($lines as $l) {
-                $books[$l['book_id']]->decrement('stok', $l['qty']);
+                $line['book']->decrement('stok', $line['qty']);
             }
 
-            CartItem::where('user_id', $user->id)->delete();
-
-            return response()->json($order->load('items.book'), 201);
+            return $order;
         });
+
+        return response()->json([
+            'message' => 'Pesanan berhasil dibuat.',
+            'order'   => $order->load('items.book'),
+        ], 201);
     }
 
     // Riwayat Pemesanan

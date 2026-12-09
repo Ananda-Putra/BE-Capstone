@@ -23,6 +23,7 @@ use App\Http\Controllers\Api\Admin\OrderController as AdminOrderController;
 use App\Http\Controllers\Api\Admin\RegistrationController as AdminRegistrationController;
 use App\Http\Controllers\Api\Admin\UserController as AdminUserController;
 use App\Http\Controllers\Api\Admin\SubjectController;
+use App\Http\Controllers\Api\OtpController;
 use Illuminate\Support\Facades\Route;
 
 //Guest
@@ -37,6 +38,11 @@ Route::get('/books/{book:slug}', [BookController::class, 'show']);
 
 Route::get('/juara', [JuaraController::class, 'index']);
 Route::get('/galleries', [GalleryController::class, 'index']);
+
+//Guest
+Route::post('/otp/send', [OtpController::class, 'send'])->middleware('throttle:5,1');
+Route::post('/register', [AuthController::class, 'register']);
+Route::post('/login',    [AuthController::class, 'login']);
 
 // Webhook Midtrans (publik, diamankan lewat signature_key)
 Route::post('/midtrans/notification', MidtransWebhookController::class);

@@ -19,7 +19,7 @@ class AddressController extends Controller
 
     public function store(Request $request)
     {
-        $data = $request->validate($this->rules());
+        $data = $request->validate($this->rules(), $this->messages());
         $userId = $request->user()->id;
 
         return DB::transaction(function () use ($data, $userId) {
@@ -41,7 +41,7 @@ class AddressController extends Controller
     public function update(Request $request, Address $address)
     {
         $this->own($request, $address);
-        $data = $request->validate($this->rules());
+        $data = $request->validate($this->rules(), $this->messages());
 
         DB::transaction(function () use ($data, $address, $request) {
             if (! empty($data['is_default'])) {
@@ -91,14 +91,26 @@ class AddressController extends Controller
     {
         return [
             'label'          => ['required', 'string', 'max:50'],
-            'penerima'       => ['required', 'string', 'max:255'],
-            'no_hp'          => ['required', 'string', 'max:20'],
-            'provinsi'       => ['required', 'string', 'max:100'],
-            'kota'           => ['required', 'string', 'max:100'],
-            'kecamatan'      => ['required', 'string', 'max:100'],
-            'kode_pos'       => ['required', 'string', 'max:10'],
-            'alamat_lengkap' => ['required', 'string'],
+            'penerima'       => ['required', 'string', 'max:255', 'regex:/^[A-Za-z\s]+$/'],
+            'no_hp'          => ['required', 'string', 'regex:/^[0-9]{10,15}$/'],
+            'provinsi'       => ['required', 'string', 'max:100', 'regex:/^[A-Za-z\s]+$/'],
+            'kota'           => ['required', 'string', 'max:100', 'regex:/^[A-Za-z\s]+$/'],
+            'kecamatan'      => ['required', 'string', 'max:100', 'regex:/^[A-Za-z\s]+$/'],
+            'kode_pos'       => ['required', 'string', 'regex:/^[0-9]{5}$/'],
+            'alamat_lengkap' => ['required', 'string', 'max:500'],
             'is_default'     => ['sometimes', 'boolean'],
+        ];
+    }
+
+    private function messages(): array
+    {
+        return [
+            'penerima.regex'  => 'Nama penerima hanya boleh berisi huruf dan spasi.',
+            'no_hp.regex'     => 'No. telepon hanya boleh berisi angka (10–15 digit).',
+            'provinsi.regex'  => 'Provinsi hanya boleh berisi huruf dan spasi.',
+            'kota.regex'      => 'Kota/Kabupaten hanya boleh berisi huruf dan spasi.',
+            'kecamatan.regex' => 'Kecamatan hanya boleh berisi huruf dan spasi.',
+            'kode_pos.regex'  => 'Kode pos harus berisi tepat 5 digit angka.',
         ];
     }
 }
