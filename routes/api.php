@@ -24,11 +24,15 @@ use App\Http\Controllers\Api\Admin\RegistrationController as AdminRegistrationCo
 use App\Http\Controllers\Api\Admin\UserController as AdminUserController;
 use App\Http\Controllers\Api\Admin\SubjectController;
 use App\Http\Controllers\Api\OtpController;
+use App\Http\Controllers\Api\ForgotPasswordController;
 use Illuminate\Support\Facades\Route;
 
 //Guest
 Route::post('/register', [AuthController::class, 'register']);
 Route::post('/login',    [AuthController::class, 'login']);
+
+Route::post('/forgot-password/send-otp', [ForgotPasswordController::class, 'sendOtp']);
+Route::post('/forgot-password/reset', [ForgotPasswordController::class, 'resetPassword']);
 
 Route::get('/events',              [EventController::class, 'index']);
 Route::get('/events/{event:slug}', [EventController::class, 'show']);
