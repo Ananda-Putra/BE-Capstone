@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\CartRequest;
 use App\Models\Book;
 use App\Models\CartItem;
 use Illuminate\Http\Request;
@@ -27,18 +28,15 @@ class CartController extends Controller
                 'subtotal'  => $i->book->harga * $i->qty,
             ]);
 
-        return response()->json([
+        return $this->success('Keranjang ditemukan.', [
             'items' => $items,
             'total' => $items->sum('subtotal'), // dihitung saat tampil, tidak disimpan
         ]);
     }
 
-    public function store(Request $request)
+    public function store(CartRequest $request)
     {
-        $data = $request->validate([
-            'book_id' => ['required', 'integer'],
-            'qty'     => ['required', 'integer', 'min:1'],
-        ]);
+        $data = $request->validated();
 
         $book = Book::where('is_active', true)->findOrFail($data['book_id']);
 
@@ -46,38 +44,34 @@ class CartController extends Controller
         $qty  = ($item->exists ? $item->qty : 0) + $data['qty'];
 
         if ($qty > $book->stok) {
-            return response()->json(['message' => "Stok tidak cukup (sisa {$book->stok})."], 422);
+            return $this->failed("Stok tidak cukup (sisa {$book->stok}).");
         }
 
         $item->qty = $qty;
         $item->save();
 
-        return response()->json($item, 201);
+        return $this->success('Buku ditambahkan ke keranjang.', ['item' => $item], 201);
     }
 
-    public function update(Request $request, CartItem $cartItem)
+    public function update(CartRequest $request, CartItem $cartItem)
     {
-        abort_unless($cartItem->user_id === $request->user()->id, 403);
-
-        $data = $request->validate(['qty' => ['required', 'integer', 'min:1']]);
+        $data = $request->validated();
 
         $book = Book::where('is_active', true)->findOrFail($cartItem->book_id);
 
         if ($data['qty'] > $book->stok) {
-            return response()->json(['message' => "Stok tidak cukup (sisa {$book->stok})."], 422);
+            return $this->failed("Stok tidak cukup (sisa {$book->stok}).");
         }
 
         $cartItem->update(['qty' => $data['qty']]);
 
-        return $cartItem;
+        return $this->success('Jumlah buku diperbarui.', ['item' => $cartItem]);
     }
 
-    public function destroy(Request $request, CartItem $cartItem)
+    public function destroy(CartRequest $request, CartItem $cartItem)
     {
-        abort_unless($cartItem->user_id === $request->user()->id, 403);
-
         $cartItem->delete();
 
-        return response()->json(['message' => 'Item dihapus dari keranjang.']);
+        return $this->success('Item dihapus dari keranjang.');
     }
 }

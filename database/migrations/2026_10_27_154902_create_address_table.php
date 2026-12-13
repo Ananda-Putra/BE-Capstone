@@ -19,6 +19,8 @@ return new class extends Migration
             $table->string('kecamatan');
             $table->string('kode_pos');
             $table->text('alamat_lengkap');
+            $table->decimal('latitude', 10, 7)->nullable();
+            $table->decimal('longitude', 10, 7)->nullable();
             $table->boolean('is_default')->default(false);
             $table->timestamps();
         });

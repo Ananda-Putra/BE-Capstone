@@ -57,6 +57,7 @@ Route::middleware('auth:sanctum')->group(function () {
     // Akun
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/me',      [AuthController::class, 'me']);
+    Route::post('/me/email-otp', [AuthController::class, 'sendEmailOtp']);
     Route::put('/me',      [AuthController::class, 'updateProfile']);
 
     // Alamat

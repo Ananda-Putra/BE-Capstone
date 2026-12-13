@@ -10,6 +10,7 @@ use App\Models\Book;
 use Illuminate\Support\Facades\Log;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Midtrans\Transaction;
 
 class PaymentService
@@ -157,9 +158,8 @@ class PaymentService
             return $existing;
         }
 
-        // order_id Midtrans harus unik: ODR-001, ODR-001-2, ...
-        $n       = Payment::where($owner)->count();
-        $orderId = $n === 0 ? $kode : $kode . '-' . ($n + 1);
+        // Snap membatasi order_id hingga 50 karakter, termasuk pemisah dan ULID (26 karakter).
+        $orderId = substr($kode, 0, 23) . '-' . Str::ulid();
         $menit   = min(120, max(1, (int) ceil(now()->diffInSeconds(Carbon::parse($expiredAt), false) / 60)));
 
         $token = $this->midtrans->snapToken([

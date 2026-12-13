@@ -11,10 +11,14 @@ class CertificateController extends Controller
 {
     public function download(Request $request, EventRegistration $registration)
     {
-        abort_unless($registration->user_id === $request->user()->id, 403);
+        if ($registration->user_id !== $request->user()->id) {
+            return $this->failed('Akses ditolak.', 403);
+        }
 
         $cert = $registration->certificate;
-        abort_unless($cert && Storage::disk('public')->exists($cert->file_path), 404, 'Sertifikat belum tersedia.');
+        if (! $cert || ! Storage::disk('public')->exists($cert->file_path)) {
+            return $this->failed('Sertifikat belum tersedia.', 404);
+        }
 
         return Storage::disk('public')->download($cert->file_path, "Sertifikat-{$registration->kode}.pdf");
     }

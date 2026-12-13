@@ -3,22 +3,21 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\User;
+use App\Http\Requests\LoginRequest;
+use App\Http\Requests\ProfileEmailOtpRequest;
+use App\Http\Requests\RegisterRequest;
+use App\Http\Requests\UpdateProfileRequest;
 use App\Models\OtpCode;
+use App\Models\User;
+use App\Services\ProfileEmailOtp;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 
 class AuthController extends Controller
 {
-    public function register(Request $request)
+    public function register(RegisterRequest $request)
     {
-        $data = $request->validate([
-            'name'     => 'required|string|max:255',
-            'email'    => 'required|string|email|max:255|unique:users',
-            'password' => 'required|string|min:8|confirmed',
-            'phone'    => 'nullable|string|max:20',
-            'otp'      => 'required|digits:6',
-        ]);
+        $data = $request->validated();
 
         $otpRecord = OtpCode::where('email', $data['email'])
             ->whereNull('used_at')
@@ -26,25 +25,19 @@ class AuthController extends Controller
             ->first();
 
         if (!$otpRecord || $otpRecord->expired_at->isPast()) {
-            return response()->json([
-                'message' => 'Kode OTP tidak ditemukan atau sudah kedaluwarsa.',
-            ], 422);
+            return $this->failed('Kode OTP tidak ditemukan atau sudah kedaluwarsa.');
         }
 
         if ($otpRecord->attempts >= 5) {
             $otpRecord->update(['used_at' => now()]);
 
-            return response()->json([
-                'message' => 'Terlalu banyak percobaan salah. Silakan minta kode OTP baru.',
-            ], 422);
+            return $this->failed('Terlalu banyak percobaan salah. Silakan minta kode OTP baru.');
         }
 
         if (!Hash::check($data['otp'], $otpRecord->kode_hash)) {
             $otpRecord->increment('attempts');
 
-            return response()->json([
-                'message' => 'Kode OTP salah.',
-            ], 422);
+            return $this->failed('Kode OTP salah.');
         }
 
         $otpRecord->update(['used_at' => now()]);
@@ -59,61 +52,82 @@ class AuthController extends Controller
         ]);
         $user->save();
 
-        return response()->json([
+        return $this->success('Registrasi berhasil.', [
             'user'  => $user,
             'token' => $user->createToken('api')->plainTextToken,
         ], 201);
     }
 
-    public function login (Request $request)
+    public function login(LoginRequest $request)
     {
-        $data = $request->validate([
-            'email'    => ['required', 'email'],
-            'password' => ['required', 'string'],
-        ]);
+        $data = $request->validated();
 
         $user = User::where('email', $data['email'])->first();
 
         if (!$user || !Hash::check($data['password'], $user->password)) {
-            return response()->json(['message' => 'Invalid credentials'], 422);
+            return $this->failed('Invalid credentials');
         }
 
-        return response()->json([
+        return $this->success('Login berhasil.', [
             'user' => $user,
             'token' => $user->createToken('api')->plainTextToken,
         ]);
     }
 
-    public function logout (Request $request)
+    public function logout(Request $request)
     {
         $request->user()->currentAccessToken()->delete();
 
-        return response()->json(['message' => 'Logout successfully']);
+        return $this->success('Logout successfully');
     }
 
-    public function me (Request $request)
+    public function me(Request $request)
     {
-        return response()->json(['user' => $this->payload($request->user())]);
+        return $this->success('Profil ditemukan.', ['user' => $this->payload($request->user())]);
     }
 
-    public function updateProfile (Request $request)
+    public function sendEmailOtp(ProfileEmailOtpRequest $request, ProfileEmailOtp $otp)
     {
+        $user = $request->user();
+        $data = $request->validated();
+        $email = strtolower($data['email']);
+        if ($email === strtolower($user->email) || User::where('email', $email)->exists()) {
+            return $this->failed('Gunakan email baru yang belum terdaftar.');
+        }
 
-        $data = $request->validate([
-            'name' => 'sometimes|required|string|max:255',
-            'email' => 'sometimes|required|string|email|max:255|unique:users,email,' . $request->user()->id,
-            'phone' => 'nullable|string|max:20',
-            ]);
+        $response = $otp->send($user, $email);
+        $payload = $response->getData(true);
 
-            $user = $request->user();
-            $user->forceFill($data)->save();
+        return $response->isSuccessful()
+            ? $this->success($payload['message'])
+            : $this->failed($payload['message'], $response->getStatusCode(), $payload['data'] ?? []);
+    }
 
-        return response()->json(['user' => $this->payload($user)]);
+    public function updateProfile(UpdateProfileRequest $request, ProfileEmailOtp $otp)
+    {
+        $user = $request->user();
+        $data = $request->validated();
+
+        $email = strtolower($data['email'] ?? $user->email);
+        unset($data['email']);
+        if ($email !== strtolower($user->email)) {
+            $code = $request->validatedOtp();
+            if (User::where('email', $email)->exists()) {
+                return $this->failed('Email sudah terdaftar.');
+            }
+            $otp->consume($user, $email, $code);
+            $data['email'] = $email;
+            // Persetujuan berasal dari email lama, bukan verifikasi kotak masuk baru.
+            $data['email_verified_at'] = null;
+        }
+
+        $user->forceFill($data)->save();
+
+        return $this->success('Profil berhasil diperbarui.', ['user' => $this->payload($user)]);
     }
 
     public function payload(User $user): array
     {
         return $user->only(['id', 'name', 'email', 'phone', 'role']);
     }
-
 }

@@ -3,21 +3,18 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ForgotPasswordRequest;
+use App\Http\Requests\ResetPasswordRequest;
 use App\Models\User;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 
 class ForgotPasswordController extends Controller
 {
-    public function sendOtp(Request $request)
+    public function sendOtp(ForgotPasswordRequest $request)
     {
-        $data = $request->validate([
-            'email' => ['required', 'email', 'exists:users,email'],
-        ], [
-            'email.exists' => 'Email tidak terdaftar pada akun mana pun.',
-        ]);
+        $data = $request->validated();
 
         $email = strtolower(trim($data['email']));
         $cooldownKey = "reset_otp_cooldown:{$email}";
@@ -25,9 +22,7 @@ class ForgotPasswordController extends Controller
         if (Cache::has($cooldownKey)) {
             $seconds = Cache::get($cooldownKey) - now()->timestamp;
             if ($seconds > 0) {
-                return response()->json([
-                    'message' => "Tunggu {$seconds} detik sebelum meminta kode OTP baru.",
-                ], 429);
+                return $this->failed("Tunggu {$seconds} detik sebelum meminta kode OTP baru.", 429);
             }
         }
 
@@ -51,32 +46,19 @@ class ForgotPasswordController extends Controller
             $message->to($email)->subject('Kode OTP Reset Kata Sandi');
         });
 
-        return response()->json([
-            'message' => 'Kode OTP 6 digit telah dikirim ke email Anda.',
-        ]);
+        return $this->success('Kode OTP 6 digit telah dikirim ke email Anda.');
     }
 
-    public function resetPassword(Request $request)
+    public function resetPassword(ResetPasswordRequest $request)
     {
-        $data = $request->validate([
-            'email'    => ['required', 'email', 'exists:users,email'],
-            'otp'      => ['required', 'digits:6'],
-            'password' => ['required', 'string', 'min:8', 'confirmed'],
-        ], [
-            'email.exists'       => 'Email tidak ditemukan.',
-            'otp.digits'         => 'Kode OTP harus terdiri dari 6 digit angka.',
-            'password.confirmed' => 'Konfirmasi kata sandi tidak cocok.',
-            'password.min'       => 'Kata sandi baru minimal 8 karakter.',
-        ]);
+        $data = $request->validated();
 
         $email = strtolower(trim($data['email']));
         $cacheKey = "reset_otp:{$email}";
         $hashedOtp = Cache::get($cacheKey);
 
         if (! $hashedOtp || ! Hash::check($data['otp'], $hashedOtp)) {
-            return response()->json([
-                'message' => 'Kode OTP tidak valid atau sudah kedaluwarsa.',
-            ], 422);
+            return $this->failed('Kode OTP tidak valid atau sudah kedaluwarsa.');
         }
 
         $user = User::where('email', $email)->firstOrFail();
@@ -89,8 +71,6 @@ class ForgotPasswordController extends Controller
         Cache::forget("reset_otp_cooldown:{$email}");
         $user->tokens()->delete();
 
-        return response()->json([
-            'message' => 'Kata sandi berhasil diperbarui. Silakan masuk dengan kata sandi baru.',
-        ]);
+        return $this->success('Kata sandi berhasil diperbarui. Silakan masuk dengan kata sandi baru.');
     }
 }

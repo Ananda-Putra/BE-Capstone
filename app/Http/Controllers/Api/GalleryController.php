@@ -9,7 +9,7 @@ class GalleryController extends Controller
 {
     public function index()
     {
-        return Gallery::where('is_active', true)
+        $galleries = Gallery::where('is_active', true)
             ->orderBy('urutan')
             ->latest()
             ->get()
@@ -19,5 +19,7 @@ class GalleryController extends Controller
                 'gambar_url' => $g->gambar ? asset('storage/' . $g->gambar) : null,
                 'urutan'     => $g->urutan,
             ]);
+
+        return $this->success('Galeri ditemukan.', ['galleries' => $galleries]);
     }
 }

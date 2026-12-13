@@ -5,25 +5,33 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Event;
 use Carbon\Carbon;
+use Illuminate\Support\Arr;
 
 class EventController extends Controller
 {
     public function index()
     {
-        return Event::with('subjects:id,event_id,nama')
+        $events = Event::with('subjects:id,event_id,nama')
             ->where('status', '!=', 'draft')
             ->orderByDesc('tanggal_event')
             ->paginate(10)
             ->through(fn ($e) => $this->payload($e));
+
+        return $this->success('Daftar event ditemukan.', [
+            'events' => $events->items(),
+            'meta' => Arr::except($events->toArray(), 'data'),
+        ]);
     }
 
     public function show(Event $event)
     {
-        abort_if($event->status === 'draft', 404);
+        if ($event->status === 'draft') {
+            return $this->failed('Event tidak ditemukan.', 404);
+        }
 
         $event->load('subjects:id,event_id,nama');
 
-        return $this->payload($event);
+        return $this->success('Event ditemukan.', ['event' => $this->payload($event)]);
     }
 
     private function payload(Event $e): array

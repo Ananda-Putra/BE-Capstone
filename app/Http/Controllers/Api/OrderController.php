@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\OrderRequest;
 use App\Models\Address;
 use App\Models\Book;
 use App\Models\CartItem;
@@ -10,22 +11,17 @@ use App\Models\Order;
 use App\Models\OrderItem;
 use App\Services\PaymentService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class OrderController extends Controller
 {
-    public function store(Request $request)
+    public function store(OrderRequest $request)
     {
         $user = $request->user();
 
-        $data = $request->validate([
-            'address_id'      => ['required', 'integer'],
-            'book_id'         => ['required_without:cart_item_ids', 'integer', 'exists:books,id'],
-            'qty'             => ['required_with:book_id', 'integer', 'min:1'],
-            'cart_item_ids'   => ['required_without:book_id', 'array', 'min:1'],
-            'cart_item_ids.*' => ['integer'],
-        ]);
+        $data = $request->validated();
 
         $address = Address::where('user_id', $user->id)->findOrFail($data['address_id']);
 
@@ -113,31 +109,37 @@ class OrderController extends Controller
             return $order;
         });
 
-        return response()->json([
-            'message' => 'Pesanan berhasil dibuat.',
-            'order'   => $order->load('items.book'),
-        ], 201);
+        return $this->success('Pesanan berhasil dibuat.', ['order' => $order->load('items.book')], 201);
     }
 
     // Riwayat Pemesanan
     public function index(Request $request)
     {
-        return Order::with('items.book')
+        $orders = Order::with('items.book')
             ->where('user_id', $request->user()->id)
             ->latest()
             ->paginate(10);
+
+        return $this->success('Riwayat pesanan ditemukan.', [
+            'orders' => $orders->items(),
+            'meta' => Arr::except($orders->toArray(), 'data'),
+        ]);
     }
 
     public function show(Request $request, Order $order)
     {
-        abort_unless($order->user_id === $request->user()->id, 403);
+        if ($order->user_id !== $request->user()->id) {
+            return $this->failed('Akses ditolak.', 403);
+        }
 
-        return $order->load('items.book');
+        return $this->success('Pesanan ditemukan.', ['order' => $order->load('items.book')]);
     }
 
     public function cancel(Request $request, Order $order, PaymentService $payments)
     {
-        abort_unless($order->user_id === $request->user()->id, 403);
+        if ($order->user_id !== $request->user()->id) {
+            return $this->failed('Akses ditolak.', 403);
+        }
 
         $done = DB::transaction(function () use ($order) {
             $o = Order::with('items')->lockForUpdate()->find($order->id);
@@ -155,25 +157,27 @@ class OrderController extends Controller
         });
 
         if (! $done) {
-            return response()->json(['message' => 'Pesanan tidak bisa dibatalkan.'], 422);
+            return $this->failed('Pesanan tidak bisa dibatalkan.');
         }
 
         $payments->cancelPending($order);
 
-        return $order->fresh()->load('items.book');
+        return $this->success('Pesanan berhasil dibatalkan.', ['order' => $order->fresh()->load('items.book')]);
     }
 
     // User konfirmasi pesanan sudah diterima
     public function complete(Request $request, Order $order)
     {
-        abort_unless($order->user_id === $request->user()->id, 403);
+        if ($order->user_id !== $request->user()->id) {
+            return $this->failed('Akses ditolak.', 403);
+        }
 
         if ($order->status !== 'dikirim') {
-            return response()->json(['message' => 'Pesanan belum dikirim.'], 422);
+            return $this->failed('Pesanan belum dikirim.');
         }
 
         $order->forceFill(['status' => 'selesai'])->save();
 
-        return $order;
+        return $this->success('Pesanan selesai.', ['order' => $order]);
     }
 }

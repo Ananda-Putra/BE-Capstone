@@ -4,10 +4,11 @@ info:
   version: 1.0.0
   description: >
     REST API website olimpiade yayasan (event lomba dan penjualan buku).
-    Autentikasi memakai Laravel Sanctum: ambil token dari /login atau /register,
+    Autentikasi memakai Laravel Sanctum. Ambil data.token dari /login atau /register,
     lalu klik Authorize. Endpoint admin butuh akun dengan role admin.
-    Format respons: sukses berupa objek atau array langsung, aksi berupa {message},
-    daftar memakai paginasi bawaan Laravel, gagal berupa {message} atau {message, errors}.
+    Respons JSON non-admin memuat status (success atau failed) dan message.
+    Hasil tersedia di data, metadata halaman di data.meta, dan kesalahan validasi
+    per kolom di errors. Unduhan sertifikat yang berhasil berupa file PDF.
 servers:
   - url: /api
 tags:
@@ -20,6 +21,7 @@ tags:
   - name: Pesanan
   - name: Pembayaran
   - name: Juara
+  - name: Galeri
   - name: Admin - Dashboard
   - name: Admin - Event
   - name: Admin - Mata Pelajaran
@@ -31,6 +33,29 @@ security:
   - bearerAuth: []
 
 paths:
+  /otp/send:
+    post:
+      tags: [Auth]
+      summary: Kirim OTP registrasi ke email (berlaku 5 menit)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '200':
+          description: Kode OTP terkirim
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OtpResponse' }
+        '422': { $ref: '#/components/responses/ApiUnprocessable' }
+        '429': { $ref: '#/components/responses/ApiTooManyRequests' }
+
   /register:
     post:
       tags: [Auth]
@@ -42,24 +67,21 @@ paths:
           application/json:
             schema:
               type: object
-              required: [name, email, password, password_confirmation]
+              required: [name, email, password, password_confirmation, otp]
               properties:
                 name: { type: string, maxLength: 255 }
                 email: { type: string, format: email, maxLength: 255 }
                 password: { type: string, minLength: 8 }
                 password_confirmation: { type: string }
                 phone: { type: string, maxLength: 20, nullable: true }
+                otp: { $ref: '#/components/schemas/OtpCode' }
       responses:
         '201':
           description: Akun dibuat
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  user: { $ref: '#/components/schemas/User' }
-                  token: { type: string }
-        '422': { $ref: '#/components/responses/Unprocessable' }
+              schema: { $ref: '#/components/schemas/AuthResponse' }
+        '422': { $ref: '#/components/responses/ApiUnprocessable' }
 
   /login:
     post:
@@ -81,24 +103,60 @@ paths:
           description: Login berhasil
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  user: { $ref: '#/components/schemas/User' }
-                  token: { type: string }
+              schema: { $ref: '#/components/schemas/AuthResponse' }
         '422':
           description: Validasi gagal atau kredensial salah (message "Invalid credentials")
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+              schema: { $ref: '#/components/schemas/UnprocessableResponse' }
+
+  /forgot-password/send-otp:
+    post:
+      tags: [Auth]
+      summary: Kirim OTP reset kata sandi ke email terdaftar (berlaku 5 menit)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '200': { $ref: '#/components/responses/SuccessMessage' }
+        '422': { $ref: '#/components/responses/ApiUnprocessable' }
+        '429': { $ref: '#/components/responses/ApiTooManyRequests' }
+
+  /forgot-password/reset:
+    post:
+      tags: [Auth]
+      summary: Atur ulang kata sandi dan cabut semua token login
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, otp, password, password_confirmation]
+              properties:
+                email: { type: string, format: email }
+                otp: { $ref: '#/components/schemas/OtpCode' }
+                password: { type: string, minLength: 8 }
+                password_confirmation: { type: string }
+      responses:
+        '200': { $ref: '#/components/responses/SuccessMessage' }
+        '422': { $ref: '#/components/responses/ApiUnprocessable' }
 
   /logout:
     post:
       tags: [Auth]
       summary: Logout (hapus token yang sedang dipakai)
       responses:
-        '200': { $ref: '#/components/responses/MessageOk' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
+        '200': { $ref: '#/components/responses/SuccessMessage' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
 
   /me:
     get:
@@ -109,14 +167,12 @@ paths:
           description: Data akun
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  user: { $ref: '#/components/schemas/User' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
+              schema: { $ref: '#/components/schemas/ProfileResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
     put:
       tags: [Auth]
       summary: Ubah profil
+      description: Jika email berubah, minta OTP lewat POST /me/email-otp lalu masukkan kode dari email lama.
       requestBody:
         required: true
         content:
@@ -124,20 +180,46 @@ paths:
             schema:
               type: object
               properties:
-                name: { type: string, maxLength: 255 }
+                name: { type: string, maxLength: 255, description: Hanya huruf dan spasi }
                 email: { type: string, format: email, maxLength: 255 }
-                phone: { type: string, maxLength: 20, nullable: true }
+                phone: { type: string, pattern: '^[0-9]{1,20}$', nullable: true }
+                otp: { $ref: '#/components/schemas/OtpCode' }
       responses:
         '200':
           description: Profil diperbarui
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  user: { $ref: '#/components/schemas/User' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '422': { $ref: '#/components/responses/Unprocessable' }
+              schema: { $ref: '#/components/schemas/ProfileResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '422': { $ref: '#/components/responses/ApiUnprocessable' }
+
+  /me/email-otp:
+    post:
+      tags: [Auth]
+      summary: Kirim OTP ke email lama untuk menyetujui perubahan email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email, maxLength: 255, description: Alamat email baru yang belum terdaftar }
+      responses:
+        '200': { $ref: '#/components/responses/SuccessMessage' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '422': { $ref: '#/components/responses/ApiUnprocessable' }
+        '429':
+          description: Tunggu sebelum meminta OTP lagi. data.retry_after menunjukkan waktu tunggu dalam detik.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProfileOtpCooldown' }
+        '503':
+          description: Pengiriman OTP gagal
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Failed' }
 
   /addresses:
     get:
@@ -148,10 +230,8 @@ paths:
           description: Daftar alamat
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Address' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
+              schema: { $ref: '#/components/schemas/AddressListResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
     post:
       tags: [Alamat]
       summary: Tambah alamat (alamat pertama otomatis default)
@@ -165,16 +245,16 @@ paths:
           description: Alamat dibuat
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Address' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '422': { $ref: '#/components/responses/Unprocessable' }
+              schema: { $ref: '#/components/schemas/AddressResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '422': { $ref: '#/components/responses/ApiUnprocessable' }
 
   /addresses/{address}:
     parameters:
       - $ref: '#/components/parameters/AddressPath'
     put:
       tags: [Alamat]
-      summary: Ubah alamat (PATCH juga diterima)
+      summary: Ubah alamat
       requestBody:
         required: true
         content:
@@ -185,17 +265,37 @@ paths:
           description: Alamat diperbarui
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Address' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '422': { $ref: '#/components/responses/Unprocessable' }
+              schema: { $ref: '#/components/schemas/AddressResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '403': { $ref: '#/components/responses/ApiForbidden' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
+        '422': { $ref: '#/components/responses/ApiUnprocessable' }
+    patch:
+      tags: [Alamat]
+      summary: Ubah alamat (persyaratan sama dengan PUT)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AddressForm' }
+      responses:
+        '200':
+          description: Alamat diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AddressResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '403': { $ref: '#/components/responses/ApiForbidden' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
+        '422': { $ref: '#/components/responses/ApiUnprocessable' }
     delete:
       tags: [Alamat]
       summary: Hapus alamat (jika default, alamat terbaru jadi default)
       responses:
-        '200': { $ref: '#/components/responses/MessageOk' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '200': { $ref: '#/components/responses/SuccessMessage' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '403': { $ref: '#/components/responses/ApiForbidden' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
 
   /addresses/{address}/default:
     patch:
@@ -208,9 +308,10 @@ paths:
           description: Alamat default diperbarui
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Address' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema: { $ref: '#/components/schemas/AddressResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '403': { $ref: '#/components/responses/ApiForbidden' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
 
   /events:
     get:
@@ -224,14 +325,7 @@ paths:
           description: Daftar event
           content:
             application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/Paginated'
-                  - type: object
-                    properties:
-                      data:
-                        type: array
-                        items: { $ref: '#/components/schemas/Event' }
+              schema: { $ref: '#/components/schemas/EventListResponse' }
 
   /events/{slug}:
     get:
@@ -245,8 +339,8 @@ paths:
           description: Detail event
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Event' }
-        '404': { $ref: '#/components/responses/NotFound' }
+              schema: { $ref: '#/components/schemas/EventResponse' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
 
   /events/{slug}/register:
     post:
@@ -264,27 +358,24 @@ paths:
           description: Pendaftaran baru dibuat
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Registration' }
+              schema: { $ref: '#/components/schemas/RegistrationResponse' }
         '200':
           description: Daftar ulang (pendaftaran sebelumnya batal atau kadaluarsa, baris lama dipakai lagi)
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Registration' }
+              schema: { $ref: '#/components/schemas/RegistrationResponse' }
         '409':
-          description: Sudah lunas, atau masih menunggu bayar dan belum kadaluarsa (ada field data)
+          description: Sudah lunas, atau masih menunggu pembayaran. Hanya pendaftaran yang menunggu pembayaran menyertakan data.registration.
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  message: { type: string }
-                  data: { $ref: '#/components/schemas/Registration' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
+              schema: { $ref: '#/components/schemas/RegistrationConflict' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
         '422':
           description: Validasi gagal, mata pelajaran tidak valid untuk event ini, atau pendaftaran sedang tidak dibuka
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+              schema: { $ref: '#/components/schemas/UnprocessableResponse' }
 
   /registrations:
     get:
@@ -297,15 +388,8 @@ paths:
           description: Riwayat pendaftaran
           content:
             application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/Paginated'
-                  - type: object
-                    properties:
-                      data:
-                        type: array
-                        items: { $ref: '#/components/schemas/Registration' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
+              schema: { $ref: '#/components/schemas/RegistrationListResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
 
   /registrations/{registration}:
     get:
@@ -318,9 +402,10 @@ paths:
           description: Detail pendaftaran
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Registration' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema: { $ref: '#/components/schemas/RegistrationResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '403': { $ref: '#/components/responses/ApiForbidden' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
 
   /registrations/{registration}/pay:
     post:
@@ -333,14 +418,31 @@ paths:
           description: Snap token
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Snap' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema: { $ref: '#/components/schemas/SnapResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '403': { $ref: '#/components/responses/ApiForbidden' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
         '422':
           description: Pendaftaran sudah lunas atau kadaluarsa
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+              schema: { $ref: '#/components/schemas/Failed' }
+
+  /registrations/{registration}/sync-payment:
+    post:
+      tags: [Pembayaran]
+      summary: Sinkronkan status pembayaran pendaftaran dengan Midtrans
+      parameters:
+        - $ref: '#/components/parameters/RegistrationPath'
+      responses:
+        '200':
+          description: Status pembayaran diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RegistrationResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '403': { $ref: '#/components/responses/ApiForbidden' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
 
   /registrations/{registration}/certificate:
     get:
@@ -354,9 +456,9 @@ paths:
           content:
             application/pdf:
               schema: { type: string, format: binary }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '403': { $ref: '#/components/responses/Forbidden' }
-        '404': { $ref: '#/components/responses/NotFound' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '403': { $ref: '#/components/responses/ApiForbidden' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
 
   /books:
     get:
@@ -371,14 +473,7 @@ paths:
           description: Daftar buku
           content:
             application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/Paginated'
-                  - type: object
-                    properties:
-                      data:
-                        type: array
-                        items: { $ref: '#/components/schemas/Book' }
+              schema: { $ref: '#/components/schemas/BookListResponse' }
 
   /books/{slug}:
     get:
@@ -392,13 +487,13 @@ paths:
           description: Detail buku
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Book' }
-        '404': { $ref: '#/components/responses/NotFound' }
+              schema: { $ref: '#/components/schemas/BookResponse' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
 
   /juara:
     get:
       tags: [Juara]
-      summary: Daftar juara rank 1-30 yang sertifikatnya sudah digenerate
+      summary: Daftar juara yang sudah memiliki sertifikat
       security: []
       parameters:
         - { name: event_id, in: query, schema: { type: integer } }
@@ -408,10 +503,20 @@ paths:
           description: Daftar juara
           content:
             application/json:
-              schema:
-                type: array
-                items: { $ref: '#/components/schemas/Juara' }
-        '422': { $ref: '#/components/responses/Unprocessable' }
+              schema: { $ref: '#/components/schemas/JuaraResponse' }
+        '422': { $ref: '#/components/responses/ApiUnprocessable' }
+
+  /galleries:
+    get:
+      tags: [Galeri]
+      summary: Daftar foto aktif berdasarkan urutan
+      security: []
+      responses:
+        '200':
+          description: Daftar foto galeri
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GalleryListResponse' }
 
   /midtrans/notification:
     post:
@@ -444,7 +549,7 @@ paths:
               additionalProperties: true
               required: [order_id, status_code, gross_amount, signature_key]
               properties:
-                order_id: { type: string, example: REG-001, description: 'Sama dengan kode, atau kode-2 dst untuk transaksi ulang' }
+                order_id: { type: string, example: REG-001-01JYXMQ11H8Z7JX6S9WVD0TAK3, description: Gunakan data.midtrans_order_id dari respons pembayaran }
                 status_code: { type: string, example: '200' }
                 gross_amount: { type: string, example: '150000.00' }
                 signature_key: { type: string }
@@ -459,12 +564,12 @@ paths:
           description: Notifikasi diterima (signature valid)
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Message' }
+              schema: { $ref: '#/components/schemas/SuccessResponse' }
         '403':
           description: Signature tidak valid
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Message' }
+              schema: { $ref: '#/components/schemas/Failed' }
 
   /cart:
     get:
@@ -475,14 +580,8 @@ paths:
           description: Isi keranjang
           content:
             application/json:
-              schema:
-                type: object
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/CartLine' }
-                  total: { type: integer }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
+              schema: { $ref: '#/components/schemas/CartResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
     post:
       tags: [Keranjang]
       summary: Tambah buku ke keranjang (qty ditambahkan jika sudah ada)
@@ -501,14 +600,14 @@ paths:
           description: Item keranjang
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/CartItem' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '404': { $ref: '#/components/responses/NotFound' }
+              schema: { $ref: '#/components/schemas/CartItemResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
         '422':
           description: Validasi gagal atau stok tidak cukup
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+              schema: { $ref: '#/components/schemas/UnprocessableResponse' }
 
   /cart/{cartItem}:
     parameters:
@@ -530,26 +629,29 @@ paths:
           description: Item keranjang
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/CartItem' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema: { $ref: '#/components/schemas/CartItemResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '403': { $ref: '#/components/responses/ApiForbidden' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
         '422':
           description: Validasi gagal atau stok tidak cukup
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+              schema: { $ref: '#/components/schemas/UnprocessableResponse' }
     delete:
       tags: [Keranjang]
       summary: Hapus item dari keranjang
       responses:
-        '200': { $ref: '#/components/responses/MessageOk' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+        '200': { $ref: '#/components/responses/SuccessMessage' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '403': { $ref: '#/components/responses/ApiForbidden' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
 
   /checkout:
     post:
       tags: [Pesanan]
-      summary: Checkout keranjang menjadi pesanan (stok dikurangi, keranjang dikosongkan)
+      summary: Checkout langsung atau dari item keranjang terpilih
+      description: Kirim book_id dan qty untuk pembelian langsung, atau cart_item_ids untuk checkout dari keranjang. Jika keduanya diberikan, pembelian langsung diproses.
       requestBody:
         required: true
         content:
@@ -557,21 +659,29 @@ paths:
             schema:
               type: object
               required: [address_id]
+              anyOf:
+                - required: [book_id, qty]
+                - required: [cart_item_ids]
+                  not: { required: [book_id] }
               properties:
                 address_id: { type: integer }
+                book_id: { type: integer }
+                qty: { type: integer, minimum: 1 }
+                cart_item_ids: { type: array, minItems: 1, items: { type: integer } }
+              example: { address_id: 1, cart_item_ids: [2, 3] }
       responses:
         '201':
-          description: Pesanan dibuat (kode ODR-001, batas bayar 2 jam)
+          description: Pesanan dibuat (kode ORD-YYYYMMDD-XXXXXX, batas bayar 24 jam)
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Order' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '404': { $ref: '#/components/responses/NotFound' }
+              schema: { $ref: '#/components/schemas/OrderResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
         '422':
-          description: Keranjang kosong, buku tidak tersedia, atau stok tidak cukup
+          description: Validasi gagal, item keranjang tidak ditemukan, atau stok tidak cukup
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+              schema: { $ref: '#/components/schemas/UnprocessableResponse' }
 
   /orders:
     get:
@@ -584,15 +694,8 @@ paths:
           description: Riwayat pesanan
           content:
             application/json:
-              schema:
-                allOf:
-                  - $ref: '#/components/schemas/Paginated'
-                  - type: object
-                    properties:
-                      data:
-                        type: array
-                        items: { $ref: '#/components/schemas/Order' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
+              schema: { $ref: '#/components/schemas/OrderListResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
 
   /orders/{order}:
     get:
@@ -605,9 +708,10 @@ paths:
           description: Detail pesanan
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Order' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema: { $ref: '#/components/schemas/OrderResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '403': { $ref: '#/components/responses/ApiForbidden' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
 
   /orders/{order}/pay:
     post:
@@ -620,14 +724,31 @@ paths:
           description: Snap token
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Snap' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema: { $ref: '#/components/schemas/SnapResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '403': { $ref: '#/components/responses/ApiForbidden' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
         '422':
           description: Pesanan sudah dibayar, dibatalkan, atau kadaluarsa
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+              schema: { $ref: '#/components/schemas/Failed' }
+
+  /orders/{order}/sync-payment:
+    post:
+      tags: [Pembayaran]
+      summary: Sinkronkan status pembayaran pesanan dengan Midtrans
+      parameters:
+        - $ref: '#/components/parameters/OrderPath'
+      responses:
+        '200':
+          description: Status pembayaran diperbarui
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderSyncResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '403': { $ref: '#/components/responses/ApiForbidden' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
 
   /orders/{order}/cancel:
     post:
@@ -640,14 +761,15 @@ paths:
           description: Pesanan dibatalkan
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Order' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema: { $ref: '#/components/schemas/OrderResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '403': { $ref: '#/components/responses/ApiForbidden' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
         '422':
           description: Pesanan tidak bisa dibatalkan
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+              schema: { $ref: '#/components/schemas/Failed' }
 
   /orders/{order}/complete:
     post:
@@ -660,14 +782,15 @@ paths:
           description: Pesanan selesai
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Order' }
-        '401': { $ref: '#/components/responses/Unauthenticated' }
-        '403': { $ref: '#/components/responses/Forbidden' }
+              schema: { $ref: '#/components/schemas/OrderResponse' }
+        '401': { $ref: '#/components/responses/ApiUnauthenticated' }
+        '403': { $ref: '#/components/responses/ApiForbidden' }
+        '404': { $ref: '#/components/responses/ApiNotFound' }
         '422':
           description: Pesanan belum dikirim
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/Error' }
+              schema: { $ref: '#/components/schemas/Failed' }
 
   /admin/dashboard:
     get:
@@ -1284,6 +1407,36 @@ components:
     CartItemPath: { name: cartItem, in: path, required: true, description: ID item keranjang, schema: { type: integer } }
 
   responses:
+    SuccessMessage:
+      description: Berhasil
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/SuccessResponse' }
+    ApiUnauthenticated:
+      description: Belum login atau token tidak valid
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Failed' }
+    ApiForbidden:
+      description: Akses ditolak
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Failed' }
+    ApiNotFound:
+      description: Data tidak ditemukan
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Failed' }
+    ApiUnprocessable:
+      description: Validasi atau pemrosesan permintaan gagal
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/UnprocessableResponse' }
+    ApiTooManyRequests:
+      description: Tunggu sebelum meminta kode OTP lagi
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Failed' }
     MessageOk:
       description: Berhasil
       content:
@@ -1311,6 +1464,295 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
 
   schemas:
+    SuccessResponse:
+      type: object
+      required: [status, message]
+      properties:
+        status: { type: string, enum: [success] }
+        message: { type: string, minLength: 1 }
+    Failed:
+      type: object
+      required: [status, message]
+      properties:
+        status: { type: string, enum: [failed] }
+        message: { type: string, minLength: 1 }
+    UnprocessableResponse:
+      allOf:
+        - $ref: '#/components/schemas/Failed'
+        - type: object
+          properties:
+            errors:
+              type: object
+              description: Rincian per kolom jika validasi gagal
+              additionalProperties: { type: array, items: { type: string } }
+    OtpCode: { type: string, pattern: '^[0-9]{6}$', example: '012345' }
+    Gallery:
+      type: object
+      required: [id, judul, gambar_url, urutan]
+      properties:
+        id: { type: integer }
+        judul: { type: string, nullable: true }
+        gambar_url: { type: string, nullable: true }
+        urutan: { type: integer }
+    PaginationMeta:
+      type: object
+      required: [current_page, last_page, per_page, total]
+      properties:
+        current_page: { type: integer }
+        first_page_url: { type: string }
+        from: { type: integer, nullable: true }
+        last_page: { type: integer }
+        last_page_url: { type: string }
+        links: { type: array, items: { type: object } }
+        next_page_url: { type: string, nullable: true }
+        path: { type: string }
+        per_page: { type: integer }
+        prev_page_url: { type: string, nullable: true }
+        to: { type: integer, nullable: true }
+        total: { type: integer }
+    OtpResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [expires_in]
+              properties:
+                expires_in: { type: integer, example: 300, description: Masa berlaku dalam detik }
+    AuthResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [user, token]
+              properties:
+                user: { $ref: '#/components/schemas/User' }
+                token: { type: string }
+    ProfileResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [user]
+              properties:
+                user: { $ref: '#/components/schemas/User' }
+    ProfileOtpCooldown:
+      allOf:
+        - $ref: '#/components/schemas/Failed'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [retry_after]
+              properties:
+                retry_after: { type: integer, minimum: 1, example: 60 }
+    AddressListResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [addresses]
+              properties:
+                addresses: { type: array, items: { $ref: '#/components/schemas/Address' } }
+    AddressResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [address]
+              properties:
+                address: { $ref: '#/components/schemas/Address' }
+    EventListResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [events, meta]
+              properties:
+                events: { type: array, items: { $ref: '#/components/schemas/Event' } }
+                meta: { $ref: '#/components/schemas/PaginationMeta' }
+    EventResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [event]
+              properties:
+                event: { $ref: '#/components/schemas/Event' }
+    RegistrationListResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [registrations, meta]
+              properties:
+                registrations: { type: array, items: { $ref: '#/components/schemas/Registration' } }
+                meta: { $ref: '#/components/schemas/PaginationMeta' }
+    RegistrationResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [registration]
+              properties:
+                registration: { $ref: '#/components/schemas/Registration' }
+    BookListResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [books, meta]
+              properties:
+                books: { type: array, items: { $ref: '#/components/schemas/Book' } }
+                meta: { $ref: '#/components/schemas/PaginationMeta' }
+    BookResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [book]
+              properties:
+                book: { $ref: '#/components/schemas/Book' }
+    OrderListResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [orders, meta]
+              properties:
+                orders: { type: array, items: { $ref: '#/components/schemas/Order' } }
+                meta: { $ref: '#/components/schemas/PaginationMeta' }
+    OrderResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [order]
+              properties:
+                order: { $ref: '#/components/schemas/Order' }
+    RegistrationConflict:
+      allOf:
+        - $ref: '#/components/schemas/Failed'
+        - type: object
+          properties:
+            data:
+              type: object
+              required: [registration]
+              properties:
+                registration: { $ref: '#/components/schemas/Registration' }
+    CartResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [items, total]
+              properties:
+                items: { type: array, items: { $ref: '#/components/schemas/CartLine' } }
+                total: { type: integer }
+    CartItemResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [item]
+              properties:
+                item: { $ref: '#/components/schemas/CartItem' }
+    SnapResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data: { $ref: '#/components/schemas/Snap' }
+    GalleryListResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [galleries]
+              properties:
+                galleries: { type: array, items: { $ref: '#/components/schemas/Gallery' } }
+    JuaraResponse:
+      allOf:
+        - $ref: '#/components/schemas/SuccessResponse'
+        - type: object
+          required: [data]
+          properties:
+            data:
+              type: object
+              required: [juara]
+              properties:
+                juara: { type: array, items: { $ref: '#/components/schemas/Juara' } }
+    OrderSyncResponse:
+      allOf:
+        - $ref: '#/components/schemas/OrderResponse'
+        - type: object
+          properties:
+            data:
+              type: object
+              properties:
+                order:
+                  type: object
+                  required: [payment]
+                  properties:
+                    payment:
+                      type: object
+                      nullable: true
+                      properties:
+                        id: { type: integer }
+                        midtrans_order_id: { type: string }
+                        transaction_status: { type: string }
+                        gross_amount: { type: integer }
+                        paid_at: { type: string, format: date-time, nullable: true }
+                        expired_at: { type: string, format: date-time, nullable: true }
     Message:
       type: object
       properties:
@@ -1365,13 +1807,13 @@ components:
       required: [label, penerima, no_hp, provinsi, kota, kecamatan, kode_pos, alamat_lengkap]
       properties:
         label: { type: string, maxLength: 50 }
-        penerima: { type: string, maxLength: 255 }
-        no_hp: { type: string, maxLength: 20 }
-        provinsi: { type: string, maxLength: 100 }
-        kota: { type: string, maxLength: 100 }
-        kecamatan: { type: string, maxLength: 100 }
-        kode_pos: { type: string, maxLength: 10 }
-        alamat_lengkap: { type: string }
+        penerima: { type: string, maxLength: 255, pattern: '^[A-Za-z\s]+$' }
+        no_hp: { type: string, pattern: '^[0-9]{10,15}$' }
+        provinsi: { type: string, maxLength: 100, pattern: '^[A-Za-z\s]+$' }
+        kota: { type: string, maxLength: 100, pattern: '^[A-Za-z\s]+$' }
+        kecamatan: { type: string, maxLength: 100, pattern: '^[A-Za-z\s]+$' }
+        kode_pos: { type: string, pattern: '^[0-9]{5}$' }
+        alamat_lengkap: { type: string, maxLength: 500 }
         is_default: { type: boolean }
     Subject:
       type: object
@@ -1458,7 +1900,7 @@ components:
         harga: { type: integer }
         stok: { type: integer }
         is_active: { type: boolean }
-        kategori: { type: string, nullable: true, enum: [Matematika, Sains, Bahasa Inggris, IPS] }
+        kategori: { type: string, nullable: true, enum: [Matematika, Sains, Bahasa Inggris, IPS, null] }
     BookForm:
       type: object
       properties:
@@ -1501,7 +1943,7 @@ components:
       type: object
       properties:
         id: { type: integer }
-        kode: { type: string, example: ODR-001 }
+        kode: { type: string, example: ORD-20261214-ABC123 }
         user_id: { type: integer }
         address_id: { type: integer, nullable: true }
         penerima: { type: string }
@@ -1517,10 +1959,11 @@ components:
         user: { $ref: '#/components/schemas/User' }
     Snap:
       type: object
+      required: [snap_token, client_key, midtrans_order_id, expired_at]
       properties:
         snap_token: { type: string }
         client_key: { type: string }
-        midtrans_order_id: { type: string, example: ODR-001 }
+        midtrans_order_id: { type: string, example: REG-001-01JYXMQ11H8Z7JX6S9WVD0TAK3 }
         expired_at: { type: string, format: date-time }
     Nilai:
       type: object
@@ -1577,8 +2020,8 @@ components:
             judul: { type: string }
             slug: { type: string }
         mata_pelajaran: { type: string, nullable: true }
-        rank: { type: integer }
-        nilai: { type: number }
+        rank: { type: integer, nullable: true }
+        nilai: { type: string, example: '95.50' }
         nama_lengkap: { type: string }
         asal_sekolah: { type: string }
         jenjang: { type: string }

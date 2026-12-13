@@ -3,19 +3,18 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\SendOtpRequest;
+use App\Http\Requests\VerifyOtpRequest;
 use App\Mail\OtpMail;
 use App\Models\OtpCode;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 
 class OtpController extends Controller
 {
-    public function send(Request $request)
+    public function send(SendOtpRequest $request)
     {
-        $validated = $request->validate([
-            'email' => ['required', 'email'],
-        ]);
+        $validated = $request->validated();
 
         $email = strtolower(trim($validated['email']));
 
@@ -28,9 +27,7 @@ class OtpController extends Controller
         if ($recent) {
             $wait = max(1, 60 - (int) $recent->created_at->diffInSeconds(now()));
 
-            return response()->json([
-                'message' => "Tunggu {$wait} detik sebelum meminta kode OTP baru.",
-            ], 429);
+            return $this->failed("Tunggu {$wait} detik sebelum meminta kode OTP baru.", 429);
         }
 
         // Nonaktifkan OTP lama yang belum dipakai
@@ -50,18 +47,14 @@ class OtpController extends Controller
 
         Mail::to($email)->send(new OtpMail($otp, $expiresInMinutes));
 
-        return response()->json([
-            'message'    => 'Kode OTP telah dikirim ke email Anda.',
+        return $this->success('Kode OTP telah dikirim ke email Anda.', [
             'expires_in' => $expiresInMinutes * 60,
         ]);
     }
 
-    public function verify(Request $request)
+    public function verify(VerifyOtpRequest $request)
     {
-        $validated = $request->validate([
-            'email' => ['required', 'email'],
-            'otp'   => ['required', 'digits:6'],
-        ]);
+        $validated = $request->validated();
 
         $email = strtolower(trim($validated['email']));
 
@@ -71,31 +64,23 @@ class OtpController extends Controller
             ->first();
 
         if (! $record || $record->expired_at->isPast()) {
-            return response()->json([
-                'message' => 'Kode OTP tidak ditemukan atau sudah kedaluwarsa.',
-            ], 422);
+            return $this->failed('Kode OTP tidak ditemukan atau sudah kedaluwarsa.');
         }
 
         if ($record->attempts >= 5) {
             $record->update(['used_at' => now()]);
 
-            return response()->json([
-                'message' => 'Terlalu banyak percobaan salah. Silakan minta kode OTP baru.',
-            ], 422);
+            return $this->failed('Terlalu banyak percobaan salah. Silakan minta kode OTP baru.');
         }
 
         if (! Hash::check($validated['otp'], $record->kode_hash)) {
             $record->increment('attempts');
 
-            return response()->json([
-                'message' => 'Kode OTP salah.',
-            ], 422);
+            return $this->failed('Kode OTP salah.');
         }
 
         $record->update(['used_at' => now()]);
 
-        return response()->json([
-            'message' => 'OTP berhasil diverifikasi.',
-        ]);
+        return $this->success('OTP berhasil diverifikasi.');
     }
 }

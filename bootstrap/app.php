@@ -3,6 +3,9 @@
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -21,4 +24,19 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->shouldRenderJsonWhen(
             fn ($request, $e) => $request->is('api/*') || $request->expectsJson()
         );
+
+        // Termasuk kegagalan validasi dan route model binding sebelum controller dijalankan.
+        $exceptions->respond(function (Response $response, Throwable $e, Request $request) {
+            if (! $request->is('api/*') || $request->is('api/admin', 'api/admin/*')
+                || ! $response instanceof JsonResponse || $response->getStatusCode() < 400) {
+                return $response;
+            }
+
+            $payload = $response->getData(true);
+            if (empty($payload['message'])) {
+                $payload['message'] = Response::$statusTexts[$response->getStatusCode()] ?? 'Permintaan gagal.';
+            }
+
+            return $response->setData(['status' => 'failed'] + $payload);
+        });
     })->create();

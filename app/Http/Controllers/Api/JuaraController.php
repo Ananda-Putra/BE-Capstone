@@ -3,27 +3,24 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\JuaraRequest;
 use App\Models\EventRegistration;
-use Illuminate\Http\Request;
 
 class JuaraController extends Controller
 {
     // Filter: ?event_id=&subject_id=
-    public function index(Request $request)
+    public function index(JuaraRequest $request)
     {
-        $request->validate([
-            'event_id'   => ['sometimes', 'integer'],
-            'subject_id' => ['sometimes', 'integer'],
-        ]);
+        $filters = $request->validated();
 
-        return EventRegistration::with([
+        $juara = EventRegistration::with([
                 'nilai:id,registration_id,nilai,rank',
                 'event:id,judul,slug',
                 'subject:id,nama',
             ])
             ->whereHas('certificate')
-            ->when($request->event_id, fn ($q, $id) => $q->where('event_id', $id))
-            ->when($request->subject_id, fn ($q, $id) => $q->where('subject_id', $id))
+            ->when($filters['event_id'] ?? null, fn ($q, $id) => $q->where('event_id', $id))
+            ->when($filters['subject_id'] ?? null, fn ($q, $id) => $q->where('subject_id', $id))
             ->get()
             ->sortBy(fn ($r) => [$r->event_id, $r->subject_id, $r->nilai->rank])
             ->values()
@@ -36,5 +33,7 @@ class JuaraController extends Controller
                 'asal_sekolah'   => $r->asal_sekolah,
                 'jenjang'        => $r->jenjang,
             ]);
+
+        return $this->success('Daftar juara ditemukan.', ['juara' => $juara]);
     }
 }

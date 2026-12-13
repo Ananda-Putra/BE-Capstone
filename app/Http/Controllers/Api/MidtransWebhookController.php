@@ -11,9 +11,9 @@ class MidtransWebhookController extends Controller
     public function __invoke(Request $request, PaymentService $payments)
     {
         if (! $payments->handleNotification($request->all())) {
-            return response()->json(['message' => 'Signature tidak valid.'], 403);
+            return $this->failed('Signature tidak valid.', 403);
         }
 
-        return response()->json(['message' => 'OK']);
+        return $this->success('OK');
     }
 }
