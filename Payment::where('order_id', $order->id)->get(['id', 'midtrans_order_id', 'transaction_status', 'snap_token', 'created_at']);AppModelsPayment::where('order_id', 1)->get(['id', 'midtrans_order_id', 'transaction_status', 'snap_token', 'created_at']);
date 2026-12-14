@@ -1,0 +1,15 @@
+[90m= [39m[34;4mApp\Models\Order[39;24m {#8561
+    [34mid[39m: [35m1[39m,
+    [34mkode[39m: [32m"[39m[32mORD-20261211-JOCABQ[39m[32m"[39m,
+    [34muser_id[39m: [35m8[39m,
+    [34maddress_id[39m: [35m2[39m,
+    [34mpenerima[39m: [32m"[39m[32mRoland[39m[32m"[39m,
+    [34mno_hp[39m: [32m"[39m[32m089639278900[39m[32m"[39m,
+    [34malamat_lengkap[39m: [32m"[39m[32mDbajakak, Pakis, Malang, Jawa Timur 84548[39m[32m"[39m,
+    [34mtotal_harga[39m: [35m425000[39m,
+    [34mstatus[39m: [32m"[39m[32mmenunggu_bayar[39m[32m"[39m,
+    [34mexpired_at[39m: [32m"[39m[32m2026-12-12 11:35:15[39m[32m"[39m,
+    [34mpaid_at[39m: [36mnull[39m,
+    [34mcreated_at[39m: [32m"[39m[32m2026-12-11 11:35:15[39m[32m"[39m,
+    [34mupdated_at[39m: [32m"[39m[32m2026-12-11 11:35:15[39m[32m"[39m,
+  }

@@ -56,6 +56,11 @@ class EventRegistration extends Model
         return $this->hasMany(Payment::class, 'registration_id');
     }
 
+    public function payment(): HasOne
+    {
+        return $this->hasOne(Payment::class, 'registration_id')->latestOfMany();
+    }
+
     public function subject(): BelongsTo
     {
         return $this->belongsTo(Subject::class);

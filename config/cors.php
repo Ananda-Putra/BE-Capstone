@@ -19,7 +19,7 @@ return [
 
     'allowed_methods' => ['*'],
 
-    'allowed_origins' => ['*'],
+    'allowed_origins' => ['https://mzfais.my.id', 'https://www.mzfais.my.id'],
 
     'allowed_origins_patterns' => [],
 
